@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 
+import aiohttp
+
+from .api import safe_error
 from .state import read_json, write_json
-from .ui import Panel, navigation
+from .ui import COLORS, Card, Control, Screen, field
 
 log = logging.getLogger(__name__)
 FILES = {
@@ -18,6 +22,7 @@ TERMINAL = {
     "maintenance": {"complete", "failed"},
     "host": {"online", "failed"},
 }
+COMPONENTS_V2_FLAG = 1 << 15
 
 
 class Recovery:
@@ -57,7 +62,7 @@ class Recovery:
     def clear(self, kind):
         self.path(kind).unlink(missing_ok=True)
 
-    def panel(self, kind, action, status):
+    def _summary(self, kind, action, status):
         phase = str(status.get("phase") or "queued").lower()
         complete = phase in TERMINAL[kind] - {"failed"}
         failed = phase == "failed"
@@ -71,22 +76,54 @@ class Recovery:
             else "Bot maintenance"
         )
         if complete:
-            text = "**Complete**\n" + (
+            text = "🟢 **Complete**\n" + (
                 "The host returned after restart."
                 if kind == "host"
                 else "Both control services passed the host bridge's health checks."
             )
         elif failed:
-            text = "**Action needs attention**\n" + str(
+            text = "🔴 **Action needs attention**\n" + str(
                 status.get("detail") or "Open Updates for the current job status."
             )
         elif phase in {"restarting", "verifying_runtime", "rebooting"}:
-            text = "◓ **Restarting**\nThis may take a few minutes. This message will be updated after the replacement services return."
+            text = "◓ **Restarting**\nThis may take a few minutes. This card will update automatically after the replacement services return."
         else:
             text = "◓ **" + phase.replace("_", " ").title() + "**\nWaiting for the host bridge."
         version = status.get("current") or status.get("requested_version")
         if version:
-            text += "\nVersion · **" + str(version)[:40] + "**"
+            text += "\nVersion · **`" + str(version)[:40] + "`**"
+        return title, text, complete, failed
+
+    def panel(self, kind, action, status):
+        title, text, complete, failed = self._summary(kind, action, status)
+        ui = self.controller.ui
+        card = Card(
+            accent=COLORS["bad"] if failed else COLORS["ok"] if complete else COLORS["live"]
+        )
+        card.text(ui.header_text(title, crumb="MAINTENANCE"))
+        card.divider()
+        card.text(text)
+        events = status.get("events") or []
+        if events:
+            card.divider()
+            lines = [
+                f"• {safe_error(e.get('message') or e.get('detail') or str(e))}"
+                if isinstance(e, dict)
+                else f"• {safe_error(e)}"
+                for e in events[-4:]
+            ]
+            card.text("**Recent activity**\n" + "\n".join(lines))
+        if complete or failed:
+            card.divider()
+            card.actions(
+                Control("◀ Updates", "page", "updates", custom_id="nav:updates"),
+                Control("Home", "page", "panel", custom_id="nav:panel"),
+            )
+        card.text(ui.footer_line("Open Updates for the current job status"))
+        return Screen([card], page="updates").fit()
+
+    def fallback_embed(self, kind, action, status):
+        title, text, complete, failed = self._summary(kind, action, status)
         embed = self.controller.ui.embed(
             title,
             text,
@@ -95,9 +132,6 @@ class Recovery:
         )
         events = status.get("events") or []
         if events:
-            from .api import safe_error
-            from .ui import field
-
             field(
                 embed,
                 "Recent activity",
@@ -108,39 +142,20 @@ class Recovery:
                     for e in events[-4:]
                 ),
             )
-        return Panel([embed], navigation("updates") if complete or failed else [])
+        return embed
 
-    async def edit(self, state, panel):
+    async def edit(self, state, screen: Screen):
         if time.time() * 1000 >= state.get("expires_at", 0):
             return False
-        # Preserve legacy button IDs so the post-restart message is navigable.
-        components = (
-            [
-                {
-                    "type": 1,
-                    "components": [
-                        {
-                            "type": 2,
-                            "style": 2,
-                            "custom_id": "nav:updates",
-                            "label": "Back to updates",
-                        },
-                        {"type": 2, "style": 2, "custom_id": "nav:panel", "label": "Back to home"},
-                    ],
-                }
-            ]
-            if panel.controls
-            else []
-        )
         url = f"https://discord.com/api/v10/webhooks/{state['application_id']}/{state['interaction_token']}/messages/@original"
-        import aiohttp
-
         try:
             async with self.controller.session.patch(
                 url,
                 json={
-                    "embeds": [e.to_dict() for e in panel.embeds],
-                    "components": components,
+                    "flags": COMPONENTS_V2_FLAG,
+                    "content": None,
+                    "embeds": [],
+                    "components": screen.to_wire_components(prefix="nav"),
                     "allowed_mentions": {"parse": []},
                 },
                 timeout=aiohttp.ClientTimeout(total=15),
@@ -161,8 +176,6 @@ class Recovery:
             return
         try:
             state = read_json(path)
-            import re
-
             if (
                 not isinstance(state, dict)
                 or not re.fullmatch(r"\d{15,25}", str(state.get("application_id", "")))
@@ -223,10 +236,12 @@ class Recovery:
                     "phase": "failed",
                     "detail": "The Discord interaction expired before completion was verified. Open /updates for the current state.",
                 }
-            panel = self.panel(kind, state.get("action"), status)
-            edited = await self.edit(state, panel)
+            screen = self.panel(kind, state.get("action"), status)
+            edited = await self.edit(state, screen)
             if not edited and getattr(self.controller, "scheduler", None):
-                await self.controller.scheduler.post(panel.embeds[0])
+                await self.controller.scheduler.post(
+                    self.fallback_embed(kind, state.get("action"), status)
+                )
             if kind == "host" and status.get("phase") == "online":
                 write_json(
                     self.controller.cfg.data_dir / "host-reboot-last-online.json",

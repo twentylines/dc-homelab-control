@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+
+1. Redesign the Discord bot into a native **Components V2** in-chat application (`LayoutView`, `Container`, `Section`, `TextDisplay`, `Separator`, `ActionRow`, and `Modal`) with a Linear/Beszel/Homepage-inspired visual hierarchy.
+2. Move interactive actions inside the UI cards using inline `Section` buttons across Home modules, Services, Container Controls (one-click inline Enable/Disable toggles), Task Manager, Minecraft servers, Updates, Rollback options, Settings hub, and Recovery workflows.
+3. Add an interactive in-app **Wake-on-LAN** screen (`/wake` with no arguments or from the Home dock) with one-click favourite rows and a custom MAC/broadcast modal.
+4. Upgrade post-restart recovery interaction updates to Components V2 with persistent navigation buttons while retaining classic embeds for external channel webhooks (weekly health reports and host-back-online notices).
+5. Preserve all existing slash commands, access control boundaries, single-use 60-second confirmations, zero-flicker refreshes, OTA release verification, and host agent/bridge API compatibility.
+
 ## 0.5.1
 
 1. Restore direct Home section navigation, preserving provider detection, read-only guest access and administrator-only settings.

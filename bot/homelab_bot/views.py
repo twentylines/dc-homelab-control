@@ -5,46 +5,55 @@ import time
 
 import discord
 
-from .ui import Control, navigation
+from .ui import ActionBar, Control, Divider, Screen, SectionRow, TextBlock, _bar_rows, navigation
 
 
-class PanelView(discord.ui.View):
-    def __init__(self, controller, controls, *, owner=None, timeout=840):
+class AppView(discord.ui.LayoutView):
+    """Compiles a declarative Components V2 Screen into an interactive Discord LayoutView."""
+
+    def __init__(self, controller, screen: Screen, *, owner=None, timeout=840):
         super().__init__(timeout=timeout)
-        self.controller, self.owner = controller, owner
-        row, width = 0, 0
+        self.controller = controller
+        self.owner = owner
+        self.screen = screen.fit()
         self.nonce = secrets.token_hex(6)
+        self.interactive_items: list[tuple[discord.ui.Item, Control]] = []
         controller.active_views.add(self.nonce)
-        for index, control in enumerate(controls):
+
+        index = 0
+
+        def make_widget(control: Control):
+            nonlocal index
+            cid = control.custom_id or f"hc:{self.nonce}:{index}"
+            index += 1
             if control.options:
-                if width:
-                    row, width = row + 1, 0
-                item = discord.ui.Select(
-                    custom_id=f"hc:{self.nonce}:{index}",
-                    placeholder=control.label[:150],
-                    options=[
+                seen = set()
+                options = []
+                for label, value, description in control.options[:25]:
+                    val = str(value)[:100]
+                    if not val or val in seen:
+                        continue
+                    seen.add(val)
+                    options.append(
                         discord.SelectOption(
-                            label=label[:100],
-                            value=str(value)[:100],
-                            description=description[:100] or None,
+                            label=(label or val)[:100],
+                            value=val,
+                            description=description[:100] if description else None,
                         )
-                        for label, value, description in control.options[:25]
-                    ],
-                    row=row,
+                    )
+                item = discord.ui.Select(
+                    custom_id=cid[:100],
+                    placeholder=control.label[:150],
+                    options=options,
+                    disabled=control.disabled,
                 )
-                row += 1
             else:
-                if width == 5:
-                    row, width = row + 1, 0
                 item = discord.ui.Button(
-                    custom_id=f"hc:{self.nonce}:{index}",
+                    custom_id=cid[:100],
                     label=control.label[:80],
                     style=control.style,
-                    row=row,
+                    disabled=control.disabled,
                 )
-                width += 1
-            if item.row > 4:
-                raise ValueError("Panel exceeds Discord's five-row limit")
 
             async def callback(interaction, definition=control, widget=item):
                 value = (
@@ -53,7 +62,30 @@ class PanelView(discord.ui.View):
                 await controller.dispatch(interaction, definition.key, value)
 
             item.callback = callback
-            self.add_item(item)
+            self.interactive_items.append((item, control))
+            return item
+
+        for card in self.screen.cards:
+            container = discord.ui.Container(accent_colour=card.accent, spoiler=card.spoiler)
+            for block in card.blocks:
+                if isinstance(block, TextBlock):
+                    container.add_item(discord.ui.TextDisplay(block.content))
+                elif isinstance(block, Divider):
+                    container.add_item(
+                        discord.ui.Separator(visible=block.visible, spacing=block.spacing)
+                    )
+                elif isinstance(block, SectionRow):
+                    widget = make_widget(block.action)
+                    container.add_item(
+                        discord.ui.Section(discord.ui.TextDisplay(block.text), accessory=widget)
+                    )
+                elif isinstance(block, ActionBar):
+                    for row in _bar_rows(block.controls):
+                        action_row = discord.ui.ActionRow()
+                        for ctrl in row:
+                            action_row.add_item(make_widget(ctrl))
+                        container.add_item(action_row)
+            self.add_item(container)
 
     async def interaction_check(self, interaction):
         try:
@@ -74,18 +106,28 @@ class PanelView(discord.ui.View):
         self.controller.active_views.discard(self.nonce)
 
 
-class Confirmation(PanelView):
-    def __init__(self, controller, user_id, action, panel):
-        controls = [
-            Control("Confirm", "confirm", None, discord.ButtonStyle.danger),
-            Control("Cancel", "cancel"),
-            Control("Back to home", "page", "panel"),
-        ]
-        super().__init__(controller, controls, owner=user_id, timeout=60)
-        self.action, self.expires, self.used = action, time.monotonic() + 60, False
-        for item, key in zip(self.children, ("confirm", "cancel", "home")):
+# Legacy name alias for clean imports across tests and extensions.
+PanelView = AppView
 
-            async def callback(interaction, choice=key):
+
+class Confirmation(AppView):
+    def __init__(self, controller, user_id, action, screen: Screen | None = None):
+        if screen is None or not screen.cards:
+            screen = controller.ui.confirmation("Confirm action", "Proceed with this action?")
+        super().__init__(controller, screen, owner=user_id, timeout=60)
+        self.action = action
+        self.expires = time.monotonic() + 60
+        self.used = False
+        self.confirm_button = None
+
+        for widget, control in self.interactive_items:
+            if control.key not in {"confirm", "cancel", "page"}:
+                continue
+            choice = "home" if control.key == "page" else control.key
+            if choice == "confirm":
+                self.confirm_button = widget
+
+            async def callback(interaction, selected=choice):
                 if self.used or time.monotonic() >= self.expires:
                     await interaction.response.send_message(
                         "Confirmation expired. Request the action again.", ephemeral=True
@@ -93,33 +135,82 @@ class Confirmation(PanelView):
                     return
                 self.used = True
                 self.stop()
-                if choice == "home":
+                if selected == "home":
                     await controller.show(interaction, "panel")
-                elif choice == "cancel":
+                elif selected == "cancel":
+                    cancelled = controller.ui.message_screen(
+                        "Cancelled",
+                        "No action was taken.",
+                        kind="muted",
+                        crumb="CANCELLED",
+                        nav=navigation("updates"),
+                        page="updates",
+                    )
                     await interaction.response.edit_message(
-                        embeds=[controller.ui.embed("Cancelled", "No action was taken.")],
-                        view=PanelView(controller, navigation("updates")),
+                        content=None, embeds=[], view=AppView(controller, cancelled)
                     )
                 else:
                     await controller.execute(interaction, self.action)
 
-            item.callback = callback
+            widget.callback = callback
 
 
 class InputModal(discord.ui.Modal):
     def __init__(self, controller, key, value=None):
-        title = "Minecraft console" if key == "console" else "Add authorised user"
-        super().__init__(title=title, timeout=180)
+        titles = {
+            "console": "Minecraft Console",
+            "identity": "Add Authorised User",
+            "wake": "Wake-on-LAN Device",
+        }
+        super().__init__(title=titles.get(key, "Input"), timeout=180)
         self.controller, self.key, self.value = controller, key, value
-        self.entry = discord.ui.TextInput(
-            label="Command (no leading slash)" if key == "console" else "Discord user ID",
-            max_length=200 if key == "console" else 25,
-            required=True,
-        )
-        self.add_item(self.entry)
+
+        if key == "wake":
+            self.entry = discord.ui.TextInput(
+                label="MAC Address",
+                placeholder="AA:BB:CC:DD:EE:FF",
+                max_length=32,
+                required=True,
+            )
+            self.label_input = discord.ui.TextInput(
+                label="Save as favourite (optional, admins only)",
+                placeholder="Workstation",
+                max_length=60,
+                required=False,
+            )
+            self.broadcast_input = discord.ui.TextInput(
+                label="Broadcast address (optional)",
+                placeholder="255.255.255.255",
+                max_length=64,
+                required=False,
+            )
+            self.add_item(self.entry)
+            self.add_item(self.label_input)
+            self.add_item(self.broadcast_input)
+        else:
+            self.entry = discord.ui.TextInput(
+                label="Command (no leading slash)" if key == "console" else "Discord user ID",
+                placeholder="say Hello from Homelab Control"
+                if key == "console"
+                else "123456789012345678",
+                max_length=200 if key == "console" else 25,
+                required=True,
+            )
+            self.add_item(self.entry)
 
     async def on_submit(self, interaction):
-        await self.controller.submit(interaction, self.key, self.value, str(self.entry))
+        if self.key == "wake":
+            await self.controller.submit(
+                interaction,
+                "wake",
+                {
+                    "label": str(self.label_input).strip() or None,
+                    "broadcast": str(self.broadcast_input).strip() or None,
+                },
+                str(self.entry).strip(),
+            )
+        else:
+            await self.controller.submit(interaction, self.key, self.value, str(self.entry))
 
     async def on_error(self, interaction, error):
         await self.controller.fail(interaction, error)

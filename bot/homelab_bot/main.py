@@ -15,11 +15,10 @@ from .controller import Controller
 from .minecraft import Minecraft
 from .scheduler import Scheduler
 from .state import Settings
-from .ui import Renderer, clean, navigation
-from .views import PanelView
+from .ui import Control, Renderer, clean
 
 DESCRIPTIONS = {
-    "panel": "Open your homelab home panel",
+    "panel": "Open the Homelab Control app",
     "status": "Show host and container status",
     "services": "Inspect and manage detected containers",
     "minecraft": "Inspect Minecraft servers and their resources",
@@ -27,7 +26,7 @@ DESCRIPTIONS = {
     "storage": "Show storage capacity and drive health",
     "tasks": "Show container CPU, RAM and processes",
     "network": "Check DNS providers and network connectivity",
-    "controls": "Review which containers administrators can control",
+    "controls": "Toggle which containers administrators can control",
     "health": "Show a concise homelab health summary",
     "report": "Generate a detailed homelab report",
     "audit": "Show recent controller actions",
@@ -72,7 +71,7 @@ class HomelabBot(discord.Client):
         async def settings(interaction: discord.Interaction):
             await self.controller.show(interaction, "settings")
 
-        @self.tree.command(name="wake", description="Send Wake-on-LAN to a trusted device")
+        @self.tree.command(name="wake", description="Open Wake-on-LAN or wake a trusted device")
         @app_commands.guild_only()
         async def wake(
             interaction: discord.Interaction,
@@ -81,6 +80,9 @@ class HomelabBot(discord.Client):
             label: str | None = None,
             favourite: str | None = None,
         ):
+            if not mac and not favourite:
+                await self.controller.show(interaction, "wake")
+                return
             await interaction.response.defer(ephemeral=True, thinking=True)
             try:
                 if mac and favourite:
@@ -102,16 +104,20 @@ class HomelabBot(discord.Client):
                     and self.controller.settings.access(interaction) in {"admin", "superuser"}
                 ):
                     self.controller.wake.save(label, mac, destination)
-                e = self.controller.ui.embed(
+                screen = self.controller.ui.message_screen(
                     "Wake signal sent",
-                    "Packet sent to **"
+                    "🟢 Packet sent to **"
                     + clean(label or favourite or "the selected device")
                     + "**. The device may take a moment to start.",
                     kind="ok",
+                    crumb="WAKE-ON-LAN",
+                    nav=[
+                        Control("◀ Wake-on-LAN", "page", "wake"),
+                        Control("Home", "page", "panel"),
+                    ],
+                    page="wake",
                 )
-                await interaction.edit_original_response(
-                    embeds=[e], view=PanelView(self.controller, navigation("wake"))
-                )
+                await self.controller.render(interaction, screen)
             except (ValueError, OSError) as exc:
                 await self.controller.fail(interaction, exc)
 
@@ -130,7 +136,7 @@ class HomelabBot(discord.Client):
 
     def reader(self, page, description):
         @app_commands.guild_only()
-        @app_commands.describe(public="Share this status panel with the channel")
+        @app_commands.describe(public="Share this app screen with the channel")
         async def callback(interaction: discord.Interaction, public: bool = False):
             await self.controller.show(interaction, page, public=public, notice=True)
 
@@ -181,21 +187,22 @@ class HomelabBot(discord.Client):
         data = interaction.data or {}
         identity = str(data.get("custom_id", ""))
         if interaction.type == discord.InteractionType.component and identity.startswith("nav:"):
-            await self.controller.show(interaction, identity.split(":", 1)[1])
+            target = identity.split(":", 2)[1]
+            await self.controller.show(interaction, target)
         elif interaction.type == discord.InteractionType.component and not identity.startswith(
             "hc:"
         ):
             await interaction.response.send_message(
-                "This panel belongs to an older release. Open /panel to use the new controls.",
+                "This panel belongs to an older release. Open /panel to use the new app UI.",
                 ephemeral=True,
             )
-
         elif (
             interaction.type == discord.InteractionType.component
             and identity.split(":")[1] not in self.controller.active_views
         ):
             await interaction.response.send_message(
-                "This panel expired or the bot restarted. Open /panel to continue.", ephemeral=True
+                "This app session expired or the bot restarted. Open /panel to continue.",
+                ephemeral=True,
             )
 
     async def close(self):

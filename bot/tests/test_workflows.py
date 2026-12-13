@@ -110,8 +110,10 @@ class Workflows(FixtureCase):
         first.message, second.message = None, None
         await self.controller.show(first, "help", notice=True)
         await self.controller.show(second, "help", notice=True)
-        self.assertEqual(len(first.edit_original_response.call_args.kwargs["embeds"]), 2)
-        self.assertEqual(len(second.edit_original_response.call_args.kwargs["embeds"]), 1)
+        self.assertEqual(len(first.edit_original_response.call_args.kwargs["view"].screen.cards), 2)
+        self.assertEqual(
+            len(second.edit_original_response.call_args.kwargs["view"].screen.cards), 1
+        )
 
     async def test_weekly_summary_posts_once(self):
         scheduler = Scheduler(self.controller)

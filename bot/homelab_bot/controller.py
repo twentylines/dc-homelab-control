@@ -10,8 +10,8 @@ import discord
 
 from .api import optional, safe_error
 from .recovery import Recovery
-from .ui import Control, Panel, clean, field, navigation, os_name, size
-from .views import Confirmation, InputModal, PanelView
+from .ui import Control, Screen, clean, os_name, size
+from .views import AppView, Confirmation, InputModal
 from .wake import Wake
 
 log = logging.getLogger(__name__)
@@ -30,6 +30,7 @@ class Controller:
         self.recovery, self.wake = Recovery(self), Wake(cfg)
         self.live, self.background, self.revisions = {}, set(), {}
         self.active_views = set()
+        self.last_screens: dict[int, Screen] = {}
         self.scheduler = None
 
     def spawn(self, coro):
@@ -43,6 +44,37 @@ class Controller:
 
         task.add_done_callback(completed)
         return task
+
+    def remember(self, message_id: int | None, screen: Screen) -> None:
+        if message_id is None:
+            return
+        if len(self.last_screens) > 512:
+            self.last_screens.pop(next(iter(self.last_screens)))
+        self.last_screens[message_id] = screen
+
+    async def render(
+        self,
+        interaction,
+        screen: Screen,
+        *,
+        view=None,
+        ephemeral: bool = True,
+        record: bool = True,
+    ):
+        screen = screen.fit()
+        active_view = view if view is not None else AppView(self, screen)
+        if interaction.response.is_done():
+            message = await interaction.edit_original_response(
+                content=None, embeds=[], view=active_view
+            )
+            msg_id = getattr(message, "id", None) or getattr(
+                getattr(interaction, "message", None), "id", None
+            )
+            if record:
+                self.remember(msg_id, screen)
+            return message
+        await interaction.response.send_message(view=active_view, ephemeral=ephemeral)
+        return None
 
     def require(self, interaction, *, superuser=False):
         level = self.settings.access(interaction)
@@ -58,16 +90,9 @@ class Controller:
             )
 
     async def fail(self, interaction, error):
-        panel = self.ui.error(error)
+        screen = self.ui.error(error)
         try:
-            if interaction.response.is_done():
-                await interaction.edit_original_response(
-                    embeds=panel.embeds, view=PanelView(self, panel.controls)
-                )
-            else:
-                await interaction.response.send_message(
-                    embeds=panel.embeds, view=PanelView(self, panel.controls), ephemeral=True
-                )
+            await self.render(interaction, screen, ephemeral=True, record=False)
         except discord.HTTPException:
             log.warning("Could not send the request error to Discord")
 
@@ -98,35 +123,28 @@ class Controller:
                 optional(self.agent.get("updates", False, channel)),
                 optional(self.agent.get("media-summary")),
             )
-            panel = self.ui.overview(page, status, services, media, updates, summary)
+            if page == "panel":
+                return self.ui.home(
+                    status,
+                    services,
+                    media,
+                    updates,
+                    summary,
+                    admin=admin,
+                    show_media=bool(media),
+                    show_minecraft=self.cfg.get("MINECRAFT_BACKEND", "auto") != "none",
+                )
             if page == "report":
                 host = await optional(self.agent.get("system-updates", True))
-                panel.embeds[0].title = "Detailed homelab report"
-                field(panel.embeds[0], "Software", self.ui.software(updates, host))
-                detail = self.ui.services(services).embeds[0]
-                panel.embeds.append(detail)
-                panel.controls = navigation("report")
-            if page == "panel":
-                hidden = set()
-                if not media:
-                    hidden.add("media")
-                if self.cfg.get("MINECRAFT_BACKEND", "auto") == "none":
-                    hidden.add("minecraft")
-                if not admin:
-                    hidden.add("settings")
-                panel.controls = [
-                    control
-                    for control in panel.controls
-                    if control.key != "page" or control.value not in hidden
-                ]
-            return panel
+                return self.ui.report(status, services, media, updates, host, summary)
+            return self.ui.overview(page, status, services, media, updates, summary)
         if page == "storage":
             return self.ui.storage(await self.agent.get("status"))
         if page in {"services", "controls"}:
             if page == "controls":
                 policy = await self.agent.get("control-policy")
                 return self.ui.services(policy.get("services", []), page_number, policy, admin)
-            return self.ui.services(await self.agent.get("services"), page_number)
+            return self.ui.services(await self.agent.get("services"), page_number, admin=admin)
         if page == "tasks":
             return self.ui.tasks(await self.agent.get("tasks", True), page_number)
         if page == "minecraft":
@@ -155,191 +173,25 @@ class Controller:
                 optional(self.agent.get("system-updates", True), {"available": False}),
             )
             return self.ui.updates(snapshot, host, admin)
+        if page == "wake":
+            return self.ui.wake_panel(self.wake.favorites())
         if page == "help":
-            e = self.ui.embed(
-                "Command guide",
-                "Most commands open a private panel. Use the public option to share a status view. Guests can inspect; administrators confirm changes.",
-            )
-            field(
-                e,
-                "Inspect",
-                "`/panel` home · `/status` host · `/services` containers\n`/tasks` CPU and RAM · `/storage` drives\n`/media` playback · `/minecraft` servers · `/network` connectivity",
-            )
-            field(
-                e,
-                "Maintain",
-                "`/updates` releases, host updates and rollback\n`/controls` enable or disable container controls\n`/settings` access, automatic updates and recovery",
-            )
-            field(
-                e,
-                "More",
-                "`/health` summary · `/report` details · `/audit` actions\n`/ping` response timing · `/wake` Wake-on-LAN",
-            )
-            return Panel([e], navigation("help"))
+            return self.ui.help_screen()
         if page == "ping":
             start = time.monotonic()
             timing = await optional(self.agent.get("ping"))
             elapsed = (time.monotonic() - start) * 1000
-            e = self.ui.embed(
-                "Response time", tip="Controller timing includes the gateway/DNS probes"
-            )
             latency = interaction.client.latency
-            field(
-                e,
-                "Discord gateway heartbeat",
-                f"{latency * 1000:.0f} ms" if math.isfinite(latency) else "Connecting",
-                True,
-            )
-            field(e, "Controller round trip", f"{elapsed:.0f} ms", True)
-            if timing:
-                field(
-                    e,
-                    "Gateway probe",
-                    str((timing.get("gateway") or {}).get("latency_ms", "Not reported")) + " ms",
-                    True,
-                )
-            return Panel([e], navigation("ping"))
+            gateway_ms = f"{latency * 1000:.0f} ms" if math.isfinite(latency) else "Connecting"
+            return self.ui.ping_screen(gateway_ms, elapsed, timing)
         if page == "audit":
-            events = await self.agent.get("audit")
-            text = "\n".join(
-                f"**{clean(e.get('actor_name'))}** · {clean(e.get('action'))} {clean(e.get('service'))} · {clean(e.get('result'))}"
-                for e in events[-15:][::-1]
-            )
-            return Panel(
-                [self.ui.embed("Recent actions", text or "No actions recorded.")],
-                navigation("audit"),
-            )
+            return self.ui.audit_screen(await self.agent.get("audit"))
         if page.startswith("settings"):
             self.require(interaction)
-            return self.settings_panel(page, level)
+            return self.ui.settings(
+                page, self.settings.read(), level, self.cfg.get("DISCORD_OWNER_ID")
+            )
         raise ValueError("That page is not available")
-
-    def settings_panel(self, page, level):
-        state = self.settings.read()
-        category = page.partition("/")[2]
-        e = self.ui.embed(
-            "Settings" + (" · " + category.title() if category else ""),
-            tip="Settings are saved for this installation",
-        )
-        controls = navigation("settings", "panel")
-        if not category:
-            e.description = "Choose the setting you want to change."
-            controls.append(
-                Control(
-                    "Settings category",
-                    "page",
-                    options=[
-                        ("Access", "settings/access", "Who can inspect and control the server"),
-                        ("Updates", "settings/updates", "Channel and automatic install schedule"),
-                        ("Container controls", "controls", "Enable or disable detected containers"),
-                        (
-                            "Recovery",
-                            "settings/recovery",
-                            "Restart, restore or repair the controller",
-                        ),
-                    ],
-                )
-            )
-        elif category == "access":
-            for kind, label in (
-                ("superuserIds", "Superusers"),
-                ("adminUserIds", "Administrators"),
-                ("guestUserIds", "Read-only guests"),
-            ):
-                field(
-                    e,
-                    label,
-                    "\n".join("`" + str(i) + "`" for i in state[kind]) or "None configured",
-                    True,
-                )
-            if level == "superuser":
-                for kind, label in (
-                    ("adminUserIds", "Add administrator"),
-                    ("guestUserIds", "Add guest"),
-                    ("superuserIds", "Add superuser"),
-                ):
-                    controls.append(Control(label, "identity_add", kind))
-                options = [
-                    (
-                        f"{kind.removesuffix('UserIds')} · {i}",
-                        kind + ":" + i,
-                        "Remove this access grant",
-                    )
-                    for kind in ("superuserIds", "adminUserIds", "guestUserIds")
-                    for i in state[kind]
-                    if i != self.cfg.get("DISCORD_OWNER_ID")
-                ]
-                if options:
-                    controls.append(
-                        Control("Remove an access grant", "identity_remove", options=options[:25])
-                    )
-        elif category == "updates":
-            hour = state["autoUpdateHour"]
-            channel = state["releaseChannel"]
-            e.description = f"**{channel.title()} channel**\nAutomatic updates check and install verified bot releases at {hour:02d}:00 {self.cfg.get('TIME_ZONE', 'UTC')}."
-            field(
-                e,
-                "Automatic updates",
-                "**Off** · install manually\n**Daily hotfixes** · letter hotfixes for your current release\n**Daily checks** · stable releases and hotfixes daily\n**Weekly checks** · stable releases Sundays, hotfixes daily",
-            )
-            field(e, "Current schedule", state["autoUpdateMode"])
-            if channel == "beta":
-                field(
-                    e,
-                    "Beta live-patch route",
-                    "Beta receives stable and beta releases. Automatic daily updates are required on this route. Choose Stable to return to manual updates.",
-                )
-            controls.append(
-                Control(
-                    "Release channel",
-                    "channel",
-                    options=[
-                        ("Stable channel", "stable", "Stable releases and letter hotfixes"),
-                        (
-                            "Beta channel",
-                            "beta",
-                            "Stable and beta releases; daily automatic updates",
-                        ),
-                    ],
-                )
-            )
-            if channel != "beta":
-                controls.append(
-                    Control(
-                        "Automatic update schedule",
-                        "auto_mode",
-                        options=[
-                            ("Off · manual updates", "off", "Install only after confirmation"),
-                            (
-                                "Daily hotfixes",
-                                "hotfix",
-                                "Check and install current-line letter hotfixes daily",
-                            ),
-                            (
-                                "Daily checks",
-                                "daily",
-                                "Check and install stable releases and hotfixes daily",
-                            ),
-                            ("Weekly checks", "weekly", "Stable releases Sundays, hotfixes daily"),
-                        ],
-                    )
-                )
-        elif category == "recovery":
-            e.description = "Recovery actions show a confirmation before changing anything. Settings backups stay on the server."
-            for action, label in (
-                ("restart", "Restart controller"),
-                ("restore", "Restore settings backup"),
-                ("fix-preserve", "Repair, keep settings"),
-                ("reset", "Reset settings"),
-            ):
-                controls.append(Control(label, "maintenance", action))
-            if level == "superuser":
-                controls.append(
-                    Control(
-                        "Fresh reinstall", "maintenance", "fix-fresh", discord.ButtonStyle.danger
-                    )
-                )
-        return Panel([e], controls)
 
     async def show(self, interaction, page, *, public=False, page_number=0, notice=False):
         try:
@@ -359,19 +211,17 @@ class Controller:
                 ephemeral=not public, thinking=interaction.type != discord.InteractionType.component
             )
         try:
-            if page not in {
+            instant_pages = {
                 "help",
+                "wake",
                 "settings",
                 "settings/access",
                 "settings/updates",
                 "settings/recovery",
-            }:
-                # Retain the last complete panel while only its footer refreshes.
-                previous = None
-                message = getattr(interaction, "message", None)
-                if message and message.embeds:
-                    previous = Panel(message.embeds)
-                panel = await self.with_loading(
+            }
+            if page not in instant_pages:
+                previous = self.last_screens.get(message_id)
+                screen = await self.with_loading(
                     interaction,
                     page,
                     self.payload(page, interaction, page_number),
@@ -379,14 +229,15 @@ class Controller:
                     lambda: self.revisions.get(message_id) == revision,
                 )
             else:
-                panel = await self.payload(page, interaction, page_number)
+                screen = await self.payload(page, interaction, page_number)
             if self.revisions.get(message_id) != revision:
                 return
             if notice:
                 value = self.settings.consume_notice()
                 if value:
-                    panel.embeds.append(
-                        self.ui.embed(
+                    screen = screen.clone()
+                    screen.cards.append(
+                        self.ui.notice_card(
                             "Update complete",
                             "Running **"
                             + clean(value.get("version"))
@@ -394,9 +245,7 @@ class Controller:
                             kind="ok",
                         )
                     )
-            await interaction.edit_original_response(
-                embeds=panel.fit().embeds, view=PanelView(self, panel.controls)
-            )
+            await self.render(interaction, screen, ephemeral=not public)
         except (ValueError, discord.HTTPException, OSError) as exc:
             if self.revisions.get(message_id) == revision:
                 await self.fail(interaction, exc)
@@ -405,8 +254,9 @@ class Controller:
         async def animate():
             tick = 0
             while alive():
+                loading_screen = self.ui.loading(page, tick, previous)
                 await interaction.edit_original_response(
-                    embeds=self.ui.loading(page, tick, previous).embeds
+                    content=None, embeds=[], view=AppView(self, loading_screen)
                 )
                 tick += 1
                 await asyncio.sleep(2)
@@ -420,22 +270,9 @@ class Controller:
 
     async def confirm(self, interaction, action, title, description, notes=None):
         self.require(interaction, superuser=action.get("action") == "fix-fresh")
-        e = self.ui.embed(
-            title, description, kind="warn", tip="Confirmation expires after 60 seconds"
-        )
-        if notes:
-            for index in range(0, min(len(notes), 3000), 1000):
-                field(
-                    e,
-                    "Release notes" if not index else "Release notes continued",
-                    notes[index : index + 1000],
-                )
-        panel = Panel([e])
-        view = Confirmation(self, interaction.user.id, action, panel)
-        if interaction.response.is_done():
-            await interaction.edit_original_response(embeds=panel.embeds, view=view)
-        else:
-            await interaction.response.send_message(embeds=panel.embeds, view=view, ephemeral=True)
+        screen = self.ui.confirmation(title, description, notes=notes)
+        view = Confirmation(self, interaction.user.id, action, screen)
+        await self.render(interaction, screen, view=view, ephemeral=True, record=False)
 
     async def release(self):
         return (await self.agent.get("updates", True, self.settings.read()["releaseChannel"])).get(
@@ -459,11 +296,15 @@ class Controller:
                     }[key],
                     page_number=int(value),
                 )
-            if key in {"identity_add", "mc_console"}:
-                self.require(interaction, superuser=key == "identity_add")
-                await interaction.response.send_modal(
-                    InputModal(self, "console" if key == "mc_console" else "identity", value)
-                )
+            if key in {"identity_add", "mc_console", "wake_custom"}:
+                if key in {"identity_add", "mc_console"}:
+                    self.require(interaction, superuser=key == "identity_add")
+                modal_kind = {
+                    "mc_console": "console",
+                    "identity_add": "identity",
+                    "wake_custom": "wake",
+                }[key]
+                await interaction.response.send_modal(InputModal(self, modal_kind, value))
                 return
             # Acknowledge before API reads, so slow integrations cannot expire the click.
             private = key in {
@@ -479,12 +320,13 @@ class Controller:
                 "service_action",
                 "mc_action",
                 "channel",
+                "wake_send",
             }
             await interaction.response.defer(ephemeral=private, thinking=private)
             message_id = getattr(getattr(interaction, "message", None), "id", interaction.id)
             self.stop_live(message_id)
             admin = self.settings.access(interaction) in {"admin", "superuser"}
-            panel = None
+            screen = None
             if key in {"service_detail", "control_detail"}:
                 rows = (
                     (await self.agent.get("control-policy")).get("services", [])
@@ -494,19 +336,11 @@ class Controller:
                 item = next((s for s in rows if s.get("key") == value), None)
                 if not item:
                     raise ValueError("Container no longer exists. Refresh the list.")
-                panel = self.ui.service_detail(item, admin, key == "control_detail")
+                screen = self.ui.service_detail(item, admin, key == "control_detail")
             elif key == "logs":
                 self.require(interaction)
                 logs = await self.agent.logs(value)
-                panel = Panel(
-                    [
-                        self.ui.embed(
-                            "Recent logs",
-                            "```text\n" + safe_error("\n".join(logs))[:3500] + "\n```",
-                        )
-                    ],
-                    navigation("services"),
-                )
+                screen = self.ui.logs_screen(value, logs)
             elif key in {"control_toggle", "control_mode"}:
                 self.require(interaction)
                 body = (
@@ -517,12 +351,12 @@ class Controller:
                 await self.agent.post("control-policy", interaction.user, body)
                 if key == "control_mode":
                     self.settings.update(serviceControlMode=value)
-                panel = await self.payload("controls", interaction)
+                screen = await self.payload("controls", interaction)
             elif key == "identity_remove":
                 self.require(interaction, superuser=True)
                 kind, identity = value.split(":", 1)
                 self.settings.identity(kind, identity, remove=True)
-                panel = await self.payload("settings/access", interaction)
+                screen = await self.payload("settings/access", interaction)
             elif key == "auto_mode":
                 self.require(interaction)
                 if value not in {"off", "daily", "weekly", "hotfix"}:
@@ -532,7 +366,7 @@ class Controller:
                         "Beta requires daily automatic updates. Choose Stable for manual schedules."
                     )
                 self.settings.update(autoUpdateMode=value)
-                panel = await self.payload("settings/updates", interaction)
+                screen = await self.payload("settings/updates", interaction)
             elif key == "channel":
                 self.require(interaction)
                 if value not in {"stable", "beta"}:
@@ -547,7 +381,28 @@ class Controller:
                 self.settings.update(
                     releaseChannel="stable", betaAutoUpdateConfirmed=False, autoUpdateMode="off"
                 )
-                panel = await self.payload("settings/updates", interaction)
+                screen = await self.payload("settings/updates", interaction)
+            elif key == "wake_send":
+                favorites = self.wake.favorites()
+                match = next(
+                    (v for k, v in favorites.items() if k.lower() == str(value or "").lower()),
+                    None,
+                )
+                if not match:
+                    raise ValueError("Wake favourite was not found")
+                await self.wake.send(match["mac"], match.get("broadcast"))
+                screen = self.ui.message_screen(
+                    "Wake signal sent",
+                    f"🟢 Magic packet sent to **{clean(value)}** (`{clean(match['mac'])}`).\n"
+                    "The device may take a moment to power on.",
+                    kind="ok",
+                    crumb="WAKE-ON-LAN",
+                    nav=[
+                        Control("◀ Wake-on-LAN", "page", "wake"),
+                        Control("Home", "page", "panel"),
+                    ],
+                    page="wake",
+                )
             elif key == "task_detail":
                 snapshot = await self.agent.get("tasks")
                 task = next(
@@ -555,24 +410,20 @@ class Controller:
                 )
                 if not task:
                     raise ValueError("That task is no longer running. Refresh the list.")
-                panel = self.ui.task_detail(task)
+                screen = self.ui.task_detail(task)
             elif key in {"tasks_live", "tasks_stop"}:
                 snapshot = await self.agent.get("tasks", key == "tasks_live")
-                panel = self.ui.tasks(snapshot, live=key == "tasks_live")
+                screen = self.ui.tasks(snapshot, live=key == "tasks_live")
                 if key == "tasks_live":
-                    # The new private response owns this live window.
-                    message = await interaction.edit_original_response(
-                        embeds=panel.embeds, view=PanelView(self, panel.controls)
-                    )
-                    self.live[message.id] = self.spawn(
-                        self.live_tasks(interaction, message.id, snapshot)
-                    )
+                    message = await self.render(interaction, screen)
+                    live_id = getattr(message, "id", message_id)
+                    self.live[live_id] = self.spawn(self.live_tasks(interaction, live_id, snapshot))
                     return
             elif key == "mc_detail":
                 server = next((s for s in await self.minecraft.servers() if s["id"] == value), None)
                 if not server:
                     raise ValueError("Minecraft server no longer exists")
-                panel = self.ui.minecraft([], server, admin)
+                screen = self.ui.minecraft([], server, admin)
             elif key in {"service_action", "mc_action"}:
                 self.require(interaction)
                 return await self.confirm(
@@ -611,7 +462,7 @@ class Controller:
                 )
             elif key == "rollback":
                 self.require(interaction)
-                panel = self.ui.rollback(await self.release())
+                screen = self.ui.rollback(await self.release())
             elif key in {"rollback_version", "rollback_retained"}:
                 self.require(interaction)
                 release = await self.release()
@@ -693,10 +544,8 @@ class Controller:
                 )
             else:
                 raise ValueError("That control has expired. Open the command again.")
-            if panel:
-                await interaction.edit_original_response(
-                    embeds=panel.embeds, view=PanelView(self, panel.controls)
-                )
+            if screen:
+                await self.render(interaction, screen)
         except (ValueError, OSError, discord.HTTPException) as exc:
             await self.fail(interaction, exc)
 
@@ -706,8 +555,8 @@ class Controller:
             while time.monotonic() < deadline:
                 await asyncio.sleep(5)
                 current = self.ui.tasks(snapshot, live=True)
-                await interaction.edit_original_response(
-                    embeds=self.ui.loading("tasks", previous=current).embeds
+                await self.render(
+                    interaction, self.ui.loading("tasks", previous=current), record=False
                 )
                 owner_task = asyncio.current_task()
                 snapshot = await self.with_loading(
@@ -720,21 +569,15 @@ class Controller:
                 if self.live.get(message_id) is not asyncio.current_task():
                     return
                 current = self.ui.tasks(snapshot, live=True)
-                await interaction.edit_original_response(
-                    embeds=current.embeds, view=PanelView(self, current.controls)
-                )
+                await self.render(interaction, current)
             current = self.ui.tasks(snapshot)
-            await interaction.edit_original_response(
-                embeds=current.embeds, view=PanelView(self, current.controls)
-            )
+            await self.render(interaction, current)
         except (ValueError, discord.HTTPException):
-            # Keep the last full snapshot; sampling errors must not blank it.
-            current = self.ui.tasks(snapshot)
-            current.embeds[0].set_footer(text="Live refresh stopped. Press Refresh to try again.")
+            current = self.ui.tasks(snapshot).with_footer(
+                "Live refresh stopped. Press Refresh to try again."
+            )
             try:
-                await interaction.edit_original_response(
-                    embeds=current.embeds, view=PanelView(self, current.controls)
-                )
+                await self.render(interaction, current)
             except discord.HTTPException:
                 pass
         finally:
@@ -748,8 +591,11 @@ class Controller:
         try:
             self.require(interaction, superuser=action.get("action") == "fix-fresh")
             await interaction.response.defer()
-            progress = self.ui.embed("Working", "◓ Waiting for the confirmed action to finish.")
-            await interaction.edit_original_response(embeds=[progress], view=None)
+            await self.render(
+                interaction,
+                self.ui.working("Working", "Waiting for the confirmed action to finish."),
+                record=False,
+            )
             user = interaction.user
             if kind == "beta":
                 self.settings.update(
@@ -802,10 +648,10 @@ class Controller:
                         user,
                     )
                 self.recovery.accepted(recovery_kind, accepted)
-                panel = self.recovery.panel(
+                screen = self.recovery.panel(
                     recovery_kind, action.get("action"), {**accepted, "phase": "queued"}
                 )
-                await interaction.edit_original_response(embeds=panel.embeds, view=None)
+                await self.render(interaction, screen, record=False)
                 self.spawn(self.recovery.resume(recovery_kind))
                 return
             if kind == "host_update":
@@ -821,48 +667,51 @@ class Controller:
                     interaction,
                     "updates",
                     self.agent.post("updates/" + quote(action["id"], safe=""), user, timeout=780),
-                    Panel(
-                        [
-                            self.ui.embed(
-                                "Updating Runtipi apps",
-                                "Waiting for Runtipi to finish the backup, update and app verification.",
-                            )
-                        ]
+                    self.ui.working(
+                        "Updating Runtipi apps",
+                        "Waiting for Runtipi to finish the backup, update and app verification.",
                     ),
                 )
-                e = self.ui.embed(
-                    "Application update result",
-                    tip="Runtipi updates verified by Docker and app probes",
-                )
                 rows = result.get("results", [result])
+                lines = []
                 for row in rows[:20]:
                     latency = (row.get("verification") or {}).get("latency_ms")
-                    field(
-                        e,
-                        clean(row.get("label") or row.get("id") or "App"),
-                        clean(row.get("status") or "Result")
-                        + (f" · {latency} ms" if latency is not None else "")
-                        + ("\n" + safe_error(row["detail"]) if row.get("detail") else ""),
+                    lat_str = f" · `{latency} ms`" if latency is not None else ""
+                    detail = f"\n-# {safe_error(row['detail'])}" if row.get("detail") else ""
+                    lines.append(
+                        f"• **{clean(row.get('label') or row.get('id') or 'App')}** · "
+                        f"{clean(row.get('status') or 'Result')}{lat_str}{detail}"
                     )
-                await interaction.edit_original_response(
-                    embeds=[e], view=PanelView(self, navigation("updates"))
+                screen = self.ui.message_screen(
+                    "Application Update Result",
+                    "\n".join(lines) or "Update completed.",
+                    kind="ok",
+                    crumb="UPDATES › RUNTIPI",
+                    tip="Runtipi updates verified by Docker and app probes",
+                    nav=[
+                        Control("◀ Updates", "page", "updates"),
+                        Control("Home", "page", "panel"),
+                    ],
+                    page="updates",
                 )
+                await self.render(interaction, screen)
                 return
             else:
                 raise ValueError("Unsupported confirmed action")
-            e = self.ui.embed(
+            dest = "minecraft" if kind == "minecraft" else "services"
+            screen = self.ui.message_screen(
                 "Request accepted",
-                "The panel accepted **"
-                + clean(action["action"])
-                + "**. Refresh the service to check its resulting state.",
+                f"🟢 The panel accepted **{clean(action['action'])}**.\n"
+                "Open the section below to verify its resulting state.",
                 kind="ok",
+                crumb=dest.upper(),
+                nav=[
+                    Control("◀ Minecraft" if dest == "minecraft" else "◀ Services", "page", dest),
+                    Control("Home", "page", "panel"),
+                ],
+                page=dest,
             )
-            await interaction.edit_original_response(
-                embeds=[e],
-                view=PanelView(
-                    self, navigation("minecraft" if kind == "minecraft" else "services")
-                ),
-            )
+            await self.render(interaction, screen)
         except (ValueError, OSError, discord.HTTPException) as exc:
             if recovery_kind and accepted:
                 # Preserve the durable handoff if Discord editing fails during restart.
@@ -885,22 +734,15 @@ class Controller:
                     snapshot = await self.agent.get(
                         "updates", False, self.settings.read()["releaseChannel"]
                     )
-                    panel = self.ui.updates(snapshot, status, True)
-                    await interaction.edit_original_response(
-                        embeds=panel.embeds, view=PanelView(self, panel.controls)
-                    )
+                    screen = self.ui.updates(snapshot, status, True)
+                    await self.render(interaction, screen)
                     return
-                await interaction.edit_original_response(
-                    embeds=[
-                        self.ui.embed(
-                            "Host updates",
-                            "◓ **"
-                            + clean(status.get("phase", "queued"))
-                            + "**\n"
-                            + safe_error(status.get("detail") or "Waiting for the host bridge."),
-                        )
-                    ],
-                    view=None,
+                phase = clean(status.get("phase", "queued"))
+                detail = safe_error(status.get("detail") or "Waiting for the host bridge.")
+                await self.render(
+                    interaction,
+                    self.ui.working("Host Updates", f"**{phase}**\n{detail}"),
+                    record=False,
                 )
                 await asyncio.sleep(4)
             raise ValueError(
@@ -911,22 +753,49 @@ class Controller:
 
     async def submit(self, interaction, key, value, text):
         try:
-            self.require(interaction, superuser=key == "identity")
+            if key == "wake":
+                if self.settings.access(interaction) == "none":
+                    raise ValueError("Access is restricted to configured users and roles")
+            else:
+                self.require(interaction, superuser=key == "identity")
             await interaction.response.defer(ephemeral=True, thinking=True)
             if key == "identity":
                 self.settings.identity(value, text.strip())
                 await self.show(interaction, "settings/access")
+            elif key == "wake":
+                meta = value or {}
+                label = meta.get("label")
+                broadcast = meta.get("broadcast")
+                await self.wake.send(text, broadcast)
+                if label and self.settings.access(interaction) in {"admin", "superuser"}:
+                    self.wake.save(label, text, broadcast)
+                screen = self.ui.message_screen(
+                    "Wake signal sent",
+                    f"🟢 Magic packet sent to **{clean(label or text)}**.\n"
+                    "The device may take a moment to power on.",
+                    kind="ok",
+                    crumb="WAKE-ON-LAN",
+                    nav=[
+                        Control("◀ Wake-on-LAN", "page", "wake"),
+                        Control("Home", "page", "panel"),
+                    ],
+                    page="wake",
+                )
+                await self.render(interaction, screen)
             else:
                 await self.minecraft.command(value, text)
-                await interaction.edit_original_response(
-                    embeds=[
-                        self.ui.embed(
-                            "Command sent",
-                            "The Minecraft panel accepted the console command.",
-                            kind="ok",
-                        )
+                screen = self.ui.message_screen(
+                    "Command sent",
+                    "🟢 The Minecraft panel accepted the console command.",
+                    kind="ok",
+                    crumb="MINECRAFT › CONSOLE",
+                    nav=[
+                        Control("◀ Server", "mc_detail", value),
+                        Control("Minecraft", "page", "minecraft"),
+                        Control("Home", "page", "panel"),
                     ],
-                    view=PanelView(self, navigation("minecraft")),
+                    page="minecraft",
                 )
+                await self.render(interaction, screen)
         except (ValueError, OSError, discord.HTTPException) as exc:
             await self.fail(interaction, exc)
