@@ -1,5 +1,9 @@
 # Homelab Control
 
+> [!WARNING]
+> **This project is no longer maintained.**
+> Development has been discontinued and no further updates, bug fixes, or security patches will be published. `v0.5.1` is the final release.
+
 Homelab Control is a private, read-first Discord control panel for Docker and
 Runtipi homelabs. It is a generic product: the bot name, server name, guilds,
 roles and integrations are configuration, not assumptions in the code.

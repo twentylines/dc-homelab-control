@@ -100,7 +100,7 @@ RUNTIPI_UPDATE_ALL_TIMEOUT = max(120, min(780, int(os.getenv("RUNTIPI_UPDATE_ALL
 RUNTIPI_PROTECTED_APP_IDS = {"homelab-control", "hades-control", "backend", "runtipi"}
 CONTROL_BOT_NAME = os.getenv("CONTROL_BOT_NAME", "Homelab Control").strip() or "Homelab Control"
 HOMELAB_CONTROL_REPOSITORY = os.getenv("HOMELAB_CONTROL_REPOSITORY", "").strip()
-HOMELAB_CONTROL_VERSION = os.getenv("HOMELAB_CONTROL_VERSION", "0.7.1").strip() or "0.7.1"
+HOMELAB_CONTROL_VERSION = os.getenv("HOMELAB_CONTROL_VERSION", "0.5.1").strip() or "0.5.1"
 HOMELAB_CONTROL_RELEASE_CHANNEL = os.getenv("HOMELAB_CONTROL_RELEASE_CHANNEL", "stable").strip().lower() or "stable"
 if HOMELAB_CONTROL_RELEASE_CHANNEL not in {"stable", "beta"}:
     HOMELAB_CONTROL_RELEASE_CHANNEL = "stable"
@@ -154,11 +154,6 @@ _runtipi_update_lock = threading.Lock()
 _bot_release_cache_lock = threading.Lock()
 _bot_release_cache_timestamp = 0.0
 _bot_release_cache_value = None
-_bot_release_cache_key = None
-_github_releases_cache_lock = threading.Lock()
-_github_releases_cache: dict = {}
-GITHUB_RELEASES_CACHE_FILE = DATA_DIR / "github-releases-cache.json"
-GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
 _release_policy_cache_lock = threading.Lock()
 _release_policy_cache_timestamp = 0.0
 _release_policy_cache_value = None
@@ -2951,104 +2946,27 @@ def _release_channel_allows(payload, channel=None):
     return selected == "beta" or not bool(payload.get("prerelease"))
 
 
-def _load_disk_releases_cache(repository):
-    raw = _read_json_file(GITHUB_RELEASES_CACHE_FILE)
-    if raw.get("repository") == repository and isinstance(raw.get("releases"), list):
-        return {
-            "etag": str(raw.get("etag") or ""),
-            "releases": [r for r in raw["releases"] if isinstance(r, dict)],
-            "ts": 0.0,
-        }
-    return None
-
-
-def _save_disk_releases_cache(repository, etag, releases):
-    try:
-        GITHUB_RELEASES_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = GITHUB_RELEASES_CACHE_FILE.with_suffix(".json.tmp")
-        tmp.write_text(
-            json.dumps({"repository": repository, "etag": etag, "releases": releases}),
-            encoding="utf-8",
-        )
-        os.replace(tmp, GITHUB_RELEASES_CACHE_FILE)
-    except OSError:
-        pass
-
-
-def _github_releases_payload(repository, *, force=False):
-    """Return a bounded list of public releases using ETag conditional caching.
-
-    GitHub's 304 Not Modified responses with If-None-Match do not count against
-    the unauthenticated 60 req/hr IP limit. A short 20-second dedupe window also
-    prevents latest-release and rollback-option lookups from hitting GitHub twice
-    during a single status check.
-    """
+def _github_release_payload(repository, channel=None):
     if not _REPOSITORY_RE.fullmatch(repository):
         raise ValueError("GitHub repository must use owner/repository form")
-    now = time.monotonic()
-    with _github_releases_cache_lock:
-        entry = _github_releases_cache.get(repository)
-        if entry is None:
-            disk = _load_disk_releases_cache(repository)
-            if disk is not None:
-                entry = disk
-                _github_releases_cache[repository] = entry
-        if entry is not None and entry.get("releases"):
-            age = now - float(entry.get("ts") or 0.0)
-            if age < (20.0 if force else BOT_RELEASE_CACHE_TTL):
-                return json.loads(json.dumps(entry["releases"]))
-        etag = (entry or {}).get("etag") or ""
-
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "Homelab-Control-release-check",
-        "X-GitHub-Api-Version": "2022-11-28",
-    }
-    if etag:
-        headers["If-None-Match"] = etag
-    if GITHUB_TOKEN:
-        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
     request = urllib.request.Request(
         f"https://api.github.com/repos/{repository}/releases?per_page=30",
-        headers=headers,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "Homelab-Control-release-check",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
     )
-    try:
-        with urllib.request.urlopen(request, timeout=BOT_RELEASE_TIMEOUT) as response:
-            status = getattr(response, "status", 200)
-            if status != 200:
-                raise RuntimeError(f"GitHub returned HTTP {status}")
-            new_etag = ""
-            resp_headers = getattr(response, "headers", None)
-            if resp_headers is not None:
-                new_etag = str(resp_headers.get("ETag") or "").strip()
-            body = response.read(4 * 1024 * 1024 + 1)
-    except urllib.error.HTTPError as exc:
-        if exc.code == 304 and entry and entry.get("releases"):
-            with _github_releases_cache_lock:
-                entry["ts"] = time.monotonic()
-            return json.loads(json.dumps(entry["releases"]))
-        if exc.code in {403, 429} and entry and entry.get("releases"):
-            # Serve last verified release list gracefully when IP rate-limited.
-            return json.loads(json.dumps(entry["releases"]))
-        raise
-    if len(body) > 4 * 1024 * 1024:
+    with urllib.request.urlopen(request, timeout=BOT_RELEASE_TIMEOUT) as response:
+        status = getattr(response, "status", 200)
+        if status != 200:
+            raise RuntimeError(f"GitHub returned HTTP {status}")
+        body = response.read(2 * 1024 * 1024 + 1)
+    if len(body) > 2 * 1024 * 1024:
         raise RuntimeError("GitHub release metadata is too large")
     payload = json.loads(body.decode("utf-8"))
     if not isinstance(payload, list):
-        raise RuntimeError("GitHub returned an unexpected release list")
-    releases = [entry for entry in payload if isinstance(entry, dict)]
-    with _github_releases_cache_lock:
-        _github_releases_cache[repository] = {
-            "etag": new_etag or etag,
-            "releases": releases,
-            "ts": time.monotonic(),
-        }
-    _save_disk_releases_cache(repository, new_etag or etag, releases)
-    return json.loads(json.dumps(releases))
-
-
-def _github_release_payload(repository, channel=None):
-    payload = _github_releases_payload(repository, force=True)
+        raise RuntimeError("GitHub returned an unexpected release response")
     candidates = []
     for release in payload:
         if not _release_channel_allows(release, channel):
@@ -3062,6 +2980,31 @@ def _github_release_payload(repository, channel=None):
         raise RuntimeError(f"GitHub has no safe {stream} release tag")
     candidates.sort(key=lambda item: item[0], reverse=True)
     return candidates[0][1]
+
+
+def _github_releases_payload(repository):
+    """Return a bounded list of public releases for safe rollback discovery."""
+    if not _REPOSITORY_RE.fullmatch(repository):
+        raise ValueError("GitHub repository must use owner/repository form")
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{repository}/releases?per_page=30",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "Homelab-Control-release-check",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=BOT_RELEASE_TIMEOUT) as response:
+        status = getattr(response, "status", 200)
+        if status != 200:
+            raise RuntimeError(f"GitHub returned HTTP {status}")
+        body = response.read(4 * 1024 * 1024 + 1)
+    if len(body) > 4 * 1024 * 1024:
+        raise RuntimeError("GitHub release metadata is too large")
+    payload = json.loads(body.decode("utf-8"))
+    if not isinstance(payload, list):
+        raise RuntimeError("GitHub returned an unexpected release list")
+    return [entry for entry in payload if isinstance(entry, dict)]
 
 
 def _github_rollback_options(repository, current, channel=None):
@@ -3235,7 +3178,7 @@ def _safe_bot_release_state():
 
 def bot_release_status(force=False, channel=None):
     """Check the configured public GitHub release without changing the host."""
-    global _bot_release_cache_timestamp, _bot_release_cache_value, _bot_release_cache_key
+    global _bot_release_cache_timestamp, _bot_release_cache_value
     state = _safe_bot_release_state()
     maintenance = _safe_maintenance_status()
     bridge_version = int(maintenance.get("bridge_version") or 0)
@@ -3298,14 +3241,8 @@ def bot_release_status(force=False, channel=None):
         base["detail"] = "HOMELAB_CONTROL_REPOSITORY must be owner/repository or an HTTPS GitHub repository URL"
         return base
     now = time.monotonic()
-    cache_key = (repository, release_channel)
     with _bot_release_cache_lock:
-        if (
-            not force
-            and _bot_release_cache_value is not None
-            and _bot_release_cache_key == cache_key
-            and now - _bot_release_cache_timestamp < BOT_RELEASE_CACHE_TTL
-        ):
+        if channel is None and not force and _bot_release_cache_value is not None and now - _bot_release_cache_timestamp < BOT_RELEASE_CACHE_TTL:
             cached = json.loads(json.dumps(_bot_release_cache_value))
             cached.update({key: value for key, value in base.items() if key in {"phase", "job_id", "requested_version", "events", "rollback_available", "rollback_version", "rollback_source", "update_supported", "automatic", "containers_changed", "restored", "current", "current_source", "detail", "bridge_ready", "bridge_version"}})
             return cached
@@ -3342,11 +3279,10 @@ def bot_release_status(force=False, channel=None):
     except (OSError, urllib.error.URLError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
         rollback_fields = _github_rollback_fields(repository, base["current"], bool(base.get("rollback_available")), base.get("rollback_version"), release_channel)
         result = {**base, "available": False, **rollback_fields, "detail": str(exc)[:240]}
-    if result.get("available"):
+    if channel is None:
         with _bot_release_cache_lock:
             _bot_release_cache_timestamp = time.monotonic()
             _bot_release_cache_value = result
-            _bot_release_cache_key = cache_key
     return json.loads(json.dumps(result))
 
 

@@ -928,55 +928,6 @@ class AgentHelpersTest(unittest.TestCase):
         self.assertEqual(writes[0]["asset_url"], selected["asset_url"])
         self.assertEqual(writes[0]["asset_digest"], selected["asset_digest"])
 
-    def test_github_releases_uses_etag_and_survives_rate_limit(self):
-        import io
-        import json
-        import tempfile
-        import urllib.error
-
-        sample = [{"tag_name": "v0.6.2", "prerelease": False, "assets": []}]
-        seen_headers = []
-        mode = {"step": 0}
-
-        class FakeResponse:
-            status = 200
-            headers = {"ETag": 'W/"abc123"'}
-
-            def read(self, _n=-1):
-                return json.dumps(sample).encode("utf-8")
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
-        def fake_urlopen(req, timeout=10):
-            seen_headers.append(dict(req.header_items()))
-            mode["step"] += 1
-            if mode["step"] == 1:
-                return FakeResponse()
-            if mode["step"] == 2:
-                raise urllib.error.HTTPError(req.full_url, 304, "Not Modified", {}, io.BytesIO(b""))
-            raise urllib.error.HTTPError(req.full_url, 403, "rate limit exceeded", {}, io.BytesIO(b""))
-
-        with tempfile.TemporaryDirectory() as directory:
-            cache_file = pathlib.Path(directory) / "github-releases-cache.json"
-            with patch.object(self.module, "GITHUB_RELEASES_CACHE_FILE", cache_file), \
-                    patch.object(self.module, "_github_releases_cache", {}), \
-                    patch.object(self.module.urllib.request, "urlopen", side_effect=fake_urlopen):
-                first = self.module._github_releases_payload("example/homelab-control", force=True)
-                self.assertEqual(first[0]["tag_name"], "v0.6.2")
-                # Expire dedupe window so second call issues conditional If-None-Match (304)
-                self.module._github_releases_cache["example/homelab-control"]["ts"] = 0.0
-                second = self.module._github_releases_payload("example/homelab-control", force=True)
-                self.assertEqual(second[0]["tag_name"], "v0.6.2")
-                self.assertEqual(seen_headers[-1].get("If-none-match"), 'W/"abc123"')
-                # Expire again and simulate HTTP 403 rate limit -> serves cached release cleanly
-                self.module._github_releases_cache["example/homelab-control"]["ts"] = 0.0
-                third = self.module._github_releases_payload("example/homelab-control", force=True)
-                self.assertEqual(third[0]["tag_name"], "v0.6.2")
-
     def test_rollback_refuses_to_queue_without_a_verified_target(self):
         import tempfile
 

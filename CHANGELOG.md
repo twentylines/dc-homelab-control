@@ -1,35 +1,5 @@
 # Changelog
 
-## 0.7.1
-
-1. Remove all ` ```ansi ` terminal code blocks, ASCII progress bars, emoji clutter, and stacked double containers from the Discord Components V2 UI.
-2. Redesign Home and all sub-screens into a single clean, calm card using native Discord typography (`##` headings, `-#` subtle captions, bold key-value metrics) with two balanced action rows and a direct `Web App` link button.
-
-## 0.7.0
-
-1. Add a real, fully interactive flat-dark Web App & Discord Activity SPA (`homelab_bot/webapp.py` + `homelab_bot/web/index.html`) served from the bot's HTTP server with Inter + JetBrains Mono typography, clickable SVG CPU/Memory gauges, container controls & inline toggles, slide-over logs drawer, live 3s sortable Task Manager, SMART drive & mount storage views, Media, Network, Minecraft, Updates/OTA, Wake-on-LAN, Audit Log, and Settings.
-2. Redesign the Discord bot UI to pure, crisp text-native Components V2 (`LayoutView`, `Container`, `Section`, `ActionRow`, `Select`, `Modal`) with full-size native Discord ANSI telemetry blocks (```` ```ansi ````) and an optional **Open Web Dashboard** link button (`DASHBOARD_URL`), removing all tiny rendered PNG image attachments and Pillow dependencies.
-3. Add optional Web Dashboard authentication (`DASHBOARD_TOKEN`), read-only mode (`DASHBOARD_READ_ONLY`), Discord Activity OAuth2 (`DISCORD_CLIENT_SECRET`), and optional `GITHUB_TOKEN` support in compose definitions.
-
-## 0.6.2
-
-1. Refine all graphical dashboard cards with a clean flat architectural dark design (Inter 4.1 variable typography + JetBrains Mono telemetry, zero gradients, zero neon glows, zero top-edge accent bars, hairline-divided Activity Monitor and SMART drive tables).
-2. Fix GitHub OTA rate-limiting (`HTTP 403`) permanently: deduplicate latest-release and rollback lookups into one request, use `If-None-Match` ETag conditional requests (304 Not Modified costs zero rate-limit quota), persist the verified release cache across restarts with graceful rate-limit fallback, fix channel-keyed release caching, and stop restart recovery polling from hammering GitHub every 4 seconds.
-
-## 0.6.1
-
-1. Add a Retina supersampled graphical dashboard renderer (`homelab_bot/graphics.py` with Pillow, Inter, and JetBrains Mono) embedded directly inside Components V2 `MediaGallery` cards across Home, Status, Health, Report, Services, Controls, Task Manager, Storage, Media, Network, Minecraft, Updates, and Ping.
-2. Render dark glassmorphic telemetry surfaces with 270-degree antialiased circular CPU and memory arc gauges, gradient storage capacity bars, segmented container health bars, translucent glowing status pills, ranked Task Manager dual-bar charts, provider latency tiles, and a 3-column Software & Release Center matrix.
-3. Surface maintenance bridge hold details on `/updates` when an update is available but held, and fix `Path(...).expanduser()` when `HOMELAB_CONTROL_SETTINGS_FILE` is configured in the maintenance worker.
-
-## 0.6.0
-
-1. Redesign the Discord bot into a native **Components V2** in-chat application (`LayoutView`, `Container`, `Section`, `TextDisplay`, `Separator`, `ActionRow`, and `Modal`) with a Linear/Beszel/Homepage-inspired visual hierarchy.
-2. Move interactive actions inside the UI cards using inline `Section` buttons across Home modules, Services, Container Controls (one-click inline Enable/Disable toggles), Task Manager, Minecraft servers, Updates, Rollback options, Settings hub, and Recovery workflows.
-3. Add an interactive in-app **Wake-on-LAN** screen (`/wake` with no arguments or from the Home dock) with one-click favourite rows and a custom MAC/broadcast modal.
-4. Upgrade post-restart recovery interaction updates to Components V2 with persistent navigation buttons while retaining classic embeds for external channel webhooks (weekly health reports and host-back-online notices).
-5. Preserve all existing slash commands, access control boundaries, single-use 60-second confirmations, zero-flicker refreshes, OTA release verification, and host agent/bridge API compatibility.
-
 ## 0.5.1
 
 1. Restore direct Home section navigation, preserving provider detection, read-only guest access and administrator-only settings.

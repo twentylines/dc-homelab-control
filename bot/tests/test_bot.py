@@ -27,8 +27,8 @@ from homelab_bot.main import DESCRIPTIONS, HomelabBot
 from homelab_bot.minecraft import Minecraft, crafty_tls
 from homelab_bot.scheduler import allowed_release, version_key
 from homelab_bot.state import Settings, write_json
-from homelab_bot.ui import MAX_COMPONENTS, Renderer, Screen, bar, size
-from homelab_bot.views import AppView, Confirmation, InputModal
+from homelab_bot.ui import Panel, Renderer, bar, size
+from homelab_bot.views import Confirmation, PanelView
 from homelab_bot.wake import normalise_mac
 
 OWNER, ADMIN, GUEST, OTHER = (str(123456789012345670 + n) for n in range(4))
@@ -234,121 +234,68 @@ class FixtureCase(unittest.IsolatedAsyncioTestCase):
         await self.controller.close()
         self.tmp.cleanup()
 
-    def assert_panel(self, screen):
-        self.assertIsInstance(screen, Screen)
-        view = AppView(self.controller, screen)
-        self.assertTrue(view.has_components_v2())
-        self.assertLessEqual(view.total_children_count, MAX_COMPONENTS)
-        self.assertLessEqual(view.content_length(), 4000)
+    def assert_panel(self, panel):
+        self.assertLessEqual(sum(len(e) for e in panel.embeds), 6000)
+        for embed in panel.embeds:
+            self.assertLessEqual(len(embed.title or ""), 256)
+            self.assertLessEqual(len(embed.description or ""), 4096)
+            self.assertLessEqual(len(embed.fields), 25)
+            for f in embed.fields:
+                self.assertLessEqual(len(f.value), 1024)
+        view = PanelView(self.controller, panel.controls)
         wire = view.to_components()
-        self.assertGreaterEqual(len(wire), 1)
-        self.assertTrue(all(item["type"] == 17 for item in wire))
-
-        custom_ids = []
-        for item in view.walk_children():
-            if isinstance(item, discord.ui.TextDisplay):
-                self.assertTrue(item.content.strip())
-            elif isinstance(item, discord.ui.Section):
-                self.assertGreaterEqual(len(item.children), 1)
-                self.assertLessEqual(len(item.children), 3)
-                self.assertIsNotNone(item.accessory)
-            elif isinstance(item, discord.ui.ActionRow):
-                self.assertGreaterEqual(len(item.children), 1)
-                self.assertLessEqual(len(item.children), 5)
-                if any(isinstance(c, discord.ui.Select) for c in item.children):
-                    self.assertEqual(len(item.children), 1)
-            elif isinstance(item, discord.ui.Button):
-                self.assertLessEqual(len(item.label or ""), 80)
-                if item.custom_id:
-                    custom_ids.append(item.custom_id)
-            elif isinstance(item, discord.ui.Select):
-                self.assertLessEqual(len(item.placeholder or ""), 150)
-                self.assertGreaterEqual(len(item.options), 1)
-                self.assertLessEqual(len(item.options), 25)
-                vals = [opt.value for opt in item.options]
-                self.assertEqual(len(vals), len(set(vals)))
-                if item.custom_id:
-                    custom_ids.append(item.custom_id)
-
-        self.assertEqual(len(custom_ids), len(set(custom_ids)))
-        self.assertTrue(all(len(cid) <= 100 for cid in custom_ids))
+        self.assertLessEqual(len(wire), 5)
+        identities = [item.custom_id for item in view.children]
+        self.assertEqual(len(identities), len(set(identities)))
+        self.assertTrue(all(len(i) <= 100 for i in identities))
         return view
 
 
 class BotTests(FixtureCase):
-    async def test_home_uses_inline_sections_and_dock_and_each_opens_its_screen(self):
-        screen = await self.controller.payload("panel", interaction())
-        view = self.assert_panel(screen)
+    async def test_home_uses_direct_buttons_and_each_opens_its_panel(self):
+        panel = await self.controller.payload("panel", interaction())
+        view = self.assert_panel(panel)
         self.assertEqual(
-            [control.value for control in screen.controls],
+            [control.value for control in panel.controls],
             [
                 "panel",
-                "services",
-                "tasks",
-                "storage",
-                "updates",
                 "status",
-                "media",
+                "services",
                 "minecraft",
+                "storage",
+                "media",
+                "tasks",
                 "network",
-                "wake",
+                "updates",
                 "settings",
             ],
         )
-        # Home is a single clean card with zero PNG MediaGallery images and zero code blocks
-        self.assertEqual(len(screen.cards), 1)
-        galleries = [
-            item for item in view.walk_children() if isinstance(item, discord.ui.MediaGallery)
-        ]
-        self.assertEqual(len(galleries), 0)
-        self.assertEqual(screen.attachments(), [])
-        self.assertNotIn("```", screen.plain_text())
-        # All interactive controls on Home are native Buttons embedded inside the card
-        self.assertTrue(
-            all(isinstance(widget, discord.ui.Button) for widget, _ in view.interactive_items)
-        )
-        sections = [item for item in view.walk_children() if isinstance(item, discord.ui.Section)]
-        self.assertEqual(len(sections), 1)  # clean header with Refresh action
-        for widget, definition in view.interactive_items:
+        self.assertTrue(all(isinstance(item, discord.ui.Button) for item in view.children))
+        self.assertEqual([len(row["components"]) for row in view.to_components()], [5, 5])
+        for item, definition in zip(view.children, panel.controls):
             with self.subTest(section=definition.value):
                 request = interaction()
-                await widget.callback(request)
+                await item.callback(request)
                 response = request.edit_original_response.call_args.kwargs
-                rendered_view = response["view"]
-                self.assertIsInstance(rendered_view, AppView)
-                self.assertTrue(rendered_view.has_components_v2())
-                self.assertNotIn("Request needs attention", rendered_view.screen.plain_text())
+                self.assertNotIn("Request needs attention", response["embeds"][0].title)
+                self.assertNotEqual(response["embeds"][0].title, "Request failed")
         self.agent.post.assert_not_awaited()
         self.agent.action.assert_not_awaited()
         self.mc.action.assert_not_awaited()
-
-    async def test_home_includes_dashboard_link_button_when_configured(self):
-        self.cfg.values["DASHBOARD_URL"] = "http://192.168.0.10:3080"
-        screen = await self.controller.payload("panel", interaction())
-        view = self.assert_panel(screen)
-        links = [
-            item
-            for item in view.walk_children()
-            if isinstance(item, discord.ui.Button) and item.style == discord.ButtonStyle.link
-        ]
-        self.assertEqual(len(links), 1)
-        self.assertEqual(links[0].url, "http://192.168.0.10:3080")
-        self.assertIsNone(links[0].custom_id)
 
     async def test_home_hides_unavailable_sections_and_guest_settings(self):
         self.agent.values["media"] = []
         self.cfg.values["MINECRAFT_BACKEND"] = "none"
         for user in (OWNER, GUEST):
             with self.subTest(user=user):
-                screen = await self.controller.payload("panel", interaction(user))
-                self.assert_panel(screen)
-                sections = {control.value for control in screen.controls}
+                panel = await self.controller.payload("panel", interaction(user))
+                self.assert_panel(panel)
+                sections = {control.value for control in panel.controls}
                 self.assertNotIn("media", sections)
                 self.assertNotIn("minecraft", sections)
                 self.assertEqual("settings" in sections, user == OWNER)
                 self.assertIn("updates", sections)
                 self.assertIn("services", sections)
-                self.assertIn("wake", sections)
 
     async def test_all_reader_commands_and_settings_payloads(self):
         bot = HomelabBot(self.cfg)
@@ -357,7 +304,6 @@ class BotTests(FixtureCase):
         )
         for page in [
             *DESCRIPTIONS,
-            "wake",
             "settings",
             "settings/access",
             "settings/updates",
@@ -367,25 +313,21 @@ class BotTests(FixtureCase):
                 self.assert_panel(await self.controller.payload(page, interaction()))
         await bot.close()
 
-    async def test_large_lists_paginate_without_discord_v2_limits(self):
-        for count in (0, 1, 6, 15, 25, 38, 100):
+    async def test_large_lists_paginate_without_discord_limits(self):
+        for count in (0, 1, 15, 25, 38, 100):
             rows = [
                 {**SERVICE, "key": f"key-{n}", "label": "Container " + str(n)} for n in range(count)
             ]
-            for page in range(max(1, (count + 5) // 6)):
-                screen = self.controller.ui.services(rows, page, {"mode": "opt-out"}, True)
-                self.assert_panel(screen)
-                svc_screen = self.controller.ui.services(rows, page, admin=True)
-                self.assert_panel(svc_screen)
+            for page in range(max(1, (count + 14) // 15)):
+                panel = self.controller.ui.services(rows, page, {"mode": "opt-out"}, True)
+                self.assert_panel(panel)
             tasks = [{**TASK, "id": str(n), "label": "Task " + str(n)} for n in range(count)]
             self.assert_panel(self.controller.ui.tasks({"available": True, "containers": tasks}))
-            servers = [{**SERVER, "id": f"srv-{n}", "name": f"Minecraft {n}"} for n in range(count)]
-            self.assert_panel(self.controller.ui.minecraft(servers, admin=True))
 
     async def test_guest_readonly_and_role_rechecks(self):
         self.assertEqual(self.settings.access(interaction(GUEST)), "guest")
         self.assertEqual(self.settings.access(interaction(OTHER)), "none")
-        for page in (*DESCRIPTIONS, "wake"):
+        for page in DESCRIPTIONS:
             self.assert_panel(await self.controller.payload(page, interaction(GUEST)))
         with self.assertRaises(ValueError):
             await self.controller.payload("settings", interaction(GUEST))
@@ -437,7 +379,6 @@ class BotTests(FixtureCase):
         for key, value in (
             ("page", "panel"),
             ("page", "help"),
-            ("page", "wake"),
             ("tasks_page", 0),
             ("controls_page", 0),
             ("services_page", 0),
@@ -454,85 +395,59 @@ class BotTests(FixtureCase):
                 await self.controller.dispatch(item, key, value)
                 self.assertTrue(item.edit_original_response.called)
                 payload = item.edit_original_response.call_args.kwargs
-                view = payload["view"]
-                self.assertIsInstance(view, AppView)
-                self.assertTrue(view.has_components_v2())
-                self.assertLessEqual(view.total_children_count, MAX_COMPONENTS)
-                self.assertNotIn("Request needs attention", view.screen.plain_text())
+                self.assertNotIn("Request needs attention", payload["embeds"][0].title)
+                if payload.get("view"):
+                    self.assertLessEqual(len(payload["view"].to_components()), 5)
 
     async def test_buttons_dispatch_their_real_key_and_value(self):
-        screen = await self.controller.payload("services", interaction())
-        view = self.assert_panel(screen)
+        panel = await self.controller.payload("services", interaction())
+        view = self.assert_panel(panel)
         self.controller.dispatch = AsyncMock()
-        for widget, definition in view.interactive_items:
-            if isinstance(widget, discord.ui.Select):
-                widget._values = [definition.options[0][1]]
-            await widget.callback(interaction())
+        for item, definition in zip(view.children, panel.controls):
+            if isinstance(item, discord.ui.Select):
+                item._values = [definition.options[0][1]]
+            await item.callback(interaction())
             self.controller.dispatch.assert_awaited_with(
                 unittest.mock.ANY,
                 definition.key,
                 definition.options[0][1] if definition.options else definition.value,
             )
 
-    async def test_wake_app_screen_and_modal(self):
-        self.controller.wake.save("Workstation", "02:00:00:00:00:01")
-        self.controller.wake.send = AsyncMock()
-        screen = await self.controller.payload("wake", interaction(GUEST))
-        self.assert_panel(screen)
-        self.assertIn("Workstation", screen.plain_text())
-        # Clicking Custom wake opens the Wake modal
-        modal_req = interaction(GUEST)
-        await self.controller.dispatch(modal_req, "wake_custom")
-        modal_req.response.send_modal.assert_awaited_once()
-        self.assertIsInstance(modal_req.response.send_modal.call_args.args[0], InputModal)
-        # Clicking Wake on a saved favourite sends the magic packet
-        wake_req = interaction(GUEST)
-        await self.controller.dispatch(wake_req, "wake_send", "Workstation")
-        self.controller.wake.send.assert_awaited_once_with("020000000001", "255.255.255.255")
-        rendered = wake_req.edit_original_response.call_args.kwargs["view"]
-        self.assertIn("Wake signal sent", rendered.screen.plain_text())
-        # Submitting modal as admin saves the favourite
-        sub_req = interaction(OWNER)
-        await self.controller.submit(
-            sub_req,
-            "wake",
-            {"label": "NAS", "broadcast": None},
-            "02:00:00:00:00:02",
-        )
-        self.assertIn("NAS", self.controller.wake.favorites())
-
     async def test_confirmation_owner_expiry_replay_and_revoked_admin(self):
         view = Confirmation(
             self.controller,
             int(OWNER),
             {"type": "service", "id": SERVICE["key"], "action": "stop"},
+            Panel([]),
         )
         self.assertFalse(await view.interaction_check(interaction(ADMIN)))
         view.expires = 0
-        await view.confirm_button.callback(interaction())
+        await view.children[0].callback(interaction())
         self.agent.action.assert_not_awaited()
         view = Confirmation(
             self.controller,
             int(ADMIN),
             {"type": "service", "id": SERVICE["key"], "action": "stop"},
+            Panel([]),
         )
         self.settings.identity("adminUserIds", ADMIN, True)
-        await view.confirm_button.callback(interaction(ADMIN))
+        await view.children[0].callback(interaction(ADMIN))
         self.agent.action.assert_not_awaited()
         view = Confirmation(
             self.controller,
             int(OWNER),
             {"type": "service", "id": SERVICE["key"], "action": "stop"},
+            Panel([]),
         )
-        await view.confirm_button.callback(interaction())
-        await view.confirm_button.callback(interaction())
+        await view.children[0].callback(interaction())
+        await view.children[0].callback(interaction())
         self.assertEqual(self.agent.action.await_count, 1)
 
     async def test_update_confirmation_includes_notes_and_size(self):
         item = interaction()
         await self.controller.dispatch(item, "bot_update")
         payload = item.edit_original_response.call_args.kwargs
-        text = payload["view"].screen.plain_text()
+        text = json.dumps([e.to_dict() for e in payload["embeds"]])
         self.assertIn("100.0 KiB", text)
         self.assertIn("Refactored Discord interface", text)
         self.agent.post.assert_not_awaited()
@@ -544,20 +459,19 @@ class BotTests(FixtureCase):
         self.agent.post.assert_not_awaited()
 
     async def test_rollback_quick_choices_and_download_sizes(self):
-        screen = self.controller.ui.rollback(RELEASE)
-        self.assert_panel(screen)
-        buttons = [c for c in screen.controls if c.key == "rollback_version" and not c.options]
+        panel = self.controller.ui.rollback(RELEASE)
+        self.assert_panel(panel)
+        buttons = [c for c in panel.controls if c.key == "rollback_version" and not c.options]
         self.assertEqual(len(buttons), 2)
-        self.assertFalse(any("Golden" in c.label for c in screen.controls))
-        self.assertTrue(any("retained legacy" in c.label for c in screen.controls))
-        self.assertIn("not recommended", screen.plain_text())
+        self.assertFalse(any("Golden" in c.label for c in panel.controls))
+        self.assertTrue(any("retained legacy" in c.label for c in panel.controls))
+        self.assertIn("not recommended", panel.embeds[0].description)
 
     async def test_background_refresh_retains_data_and_navigation_cancels(self):
-        screen = self.controller.ui.tasks(self.agent.values["tasks"])
-        refresh = self.controller.ui.loading("tasks", 1, screen)
-        self.assertIn("Jellyfin test", refresh.plain_text())
-        self.assertIn("Refreshing", refresh.plain_text())
-        self.assert_panel(refresh)
+        panel = self.controller.ui.tasks(self.agent.values["tasks"])
+        refresh = self.controller.ui.loading("tasks", 1, panel)
+        self.assertEqual(refresh.embeds[0].fields, panel.embeds[0].fields)
+        self.assertIn("Refreshing", refresh.embeds[0].footer.text)
         task = self.controller.spawn(asyncio.sleep(100))
         self.controller.live[777] = task
         await self.controller.show(interaction(), "help")
@@ -584,12 +498,7 @@ class BotTests(FixtureCase):
         recovery.edit = AsyncMock(return_value=True)
         await recovery.resume("release")
         self.assertFalse(recovery.path("release").exists())
-        sent_screen = recovery.edit.call_args.args[1]
-        self.assertIn("Complete", sent_screen.plain_text())
-        wire = sent_screen.to_wire_components(prefix="nav")
-        self.assertEqual(wire[0]["type"], 17)
-        self.assertIn("nav:updates", json.dumps(wire))
-        self.assertIn("nav:panel", json.dumps(wire))
+        self.assertIn("Complete", recovery.edit.call_args.args[1].embeds[0].description)
         await recovery.resume("release")
         self.assertEqual(recovery.edit.await_count, 1)
 
@@ -602,26 +511,26 @@ class BotTests(FixtureCase):
         )
         recovery.edit = AsyncMock(return_value=True)
         await recovery.resume("release")
-        self.assertIn("needs attention", recovery.edit.call_args.args[1].plain_text())
+        self.assertIn("needs attention", recovery.edit.call_args.args[1].embeds[0].description)
 
     async def test_summary_and_media_data_semantics(self):
-        screen = await self.controller.payload("updates", interaction())
-        text = screen.plain_text()
+        panel = await self.controller.payload("updates", interaction())
+        text = json.dumps(panel.embeds[0].to_dict())
         self.assertIn("Ubuntu 24.04", text)
         self.assertIn("Alpine Linux", text)
         self.assertNotIn("Host host", text)
-        screen = await self.controller.payload("media", interaction())
-        text = screen.plain_text()
+        panel = await self.controller.payload("media", interaction())
+        text = json.dumps(panel.embeds[0].to_dict())
         self.assertIn("S02", text)
         self.assertEqual(text.count("Test show"), 1)
-        self.assertNotIn("Plex", text)
+        self.assertNotIn("Plex playback", text)
         self.assertIn("Incomplete", text)
         weekly = self.controller.ui.weekly(HOST, [SERVICE], [], {}, {"bot": RELEASE}, None)
         self.assertIn("Weekly Health", weekly.title)
         self.assertTrue(any(f.name == "Updates" for f in weekly.fields))
 
     async def test_native_payload_budget_and_process_only_status(self):
-        screens = [
+        panels = [
             self.controller.ui.storage(
                 {
                     "storage": [
@@ -636,9 +545,9 @@ class BotTests(FixtureCase):
                     ]
                 }
             )
-            for _ in range(3)
+            for _ in range(2)
         ]
-        combined = Screen([c for screen in screens for c in screen.cards]).fit()
+        combined = Panel([e for panel in panels for e in panel.embeds]).fit()
         self.assert_panel(combined)
         line = self.controller.ui.provider(
             {
