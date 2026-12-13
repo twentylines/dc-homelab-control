@@ -282,25 +282,33 @@ class BotTests(FixtureCase):
         self.assertEqual(
             [control.value for control in screen.controls],
             [
-                "panel",
                 "services",
                 "tasks",
                 "storage",
                 "media",
                 "minecraft",
+                "settings",
+                "panel",
                 "status",
                 "network",
                 "updates",
                 "wake",
-                "settings",
             ],
         )
+        # Home includes a live rendered PNG MediaGallery hero card
+        galleries = [
+            item for item in view.walk_children() if isinstance(item, discord.ui.MediaGallery)
+        ]
+        self.assertEqual(len(galleries), 1)
+        attachments = screen.attachments()
+        self.assertEqual(len(attachments), 1)
+        self.assertTrue(attachments[0].fp.read(8).startswith(b"\x89PNG\r\n\x1a\n"))
         # All interactive controls on Home are native Buttons embedded inside Sections and dock ActionRow
         self.assertTrue(
             all(isinstance(widget, discord.ui.Button) for widget, _ in view.interactive_items)
         )
         sections = [item for item in view.walk_children() if isinstance(item, discord.ui.Section)]
-        self.assertEqual(len(sections), 6)  # Header + 5 interactive module cards
+        self.assertEqual(len(sections), 6)  # 6 interactive module cards
         for widget, definition in view.interactive_items:
             with self.subTest(section=definition.value):
                 request = interaction()

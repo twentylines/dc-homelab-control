@@ -5,7 +5,17 @@ import time
 
 import discord
 
-from .ui import ActionBar, Control, Divider, Screen, SectionRow, TextBlock, _bar_rows, navigation
+from .ui import (
+    ActionBar,
+    Control,
+    Divider,
+    MediaBlock,
+    Screen,
+    SectionRow,
+    TextBlock,
+    _bar_rows,
+    navigation,
+)
 
 
 class AppView(discord.ui.LayoutView):
@@ -70,6 +80,15 @@ class AppView(discord.ui.LayoutView):
             for block in card.blocks:
                 if isinstance(block, TextBlock):
                     container.add_item(discord.ui.TextDisplay(block.content))
+                elif isinstance(block, MediaBlock):
+                    container.add_item(
+                        discord.ui.MediaGallery(
+                            discord.MediaGalleryItem(
+                                f"attachment://{block.filename}",
+                                description=block.description or None,
+                            )
+                        )
+                    )
                 elif isinstance(block, Divider):
                     container.add_item(
                         discord.ui.Separator(visible=block.visible, spacing=block.spacing)

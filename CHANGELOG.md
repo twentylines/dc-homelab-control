@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+1. Add a Retina supersampled graphical dashboard renderer (`homelab_bot/graphics.py` with Pillow, Inter, and JetBrains Mono) embedded directly inside Components V2 `MediaGallery` cards across Home, Status, Health, Report, Services, Controls, Task Manager, Storage, Media, Network, Minecraft, Updates, and Ping.
+2. Render dark glassmorphic telemetry surfaces with 270-degree antialiased circular CPU and memory arc gauges, gradient storage capacity bars, segmented container health bars, translucent glowing status pills, ranked Task Manager dual-bar charts, provider latency tiles, and a 3-column Software & Release Center matrix.
+3. Surface maintenance bridge hold details on `/updates` when an update is available but held, and fix `Path(...).expanduser()` when `HOMELAB_CONTROL_SETTINGS_FILE` is configured in the maintenance worker.
+
 ## 0.6.0
 
 1. Redesign the Discord bot into a native **Components V2** in-chat application (`LayoutView`, `Container`, `Section`, `TextDisplay`, `Separator`, `ActionRow`, and `Modal`) with a Linear/Beszel/Homepage-inspired visual hierarchy.

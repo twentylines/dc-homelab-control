@@ -63,9 +63,10 @@ class Controller:
     ):
         screen = screen.fit()
         active_view = view if view is not None else AppView(self, screen)
+        files = screen.attachments()
         if interaction.response.is_done():
             message = await interaction.edit_original_response(
-                content=None, embeds=[], view=active_view
+                content=None, embeds=[], attachments=files, view=active_view
             )
             msg_id = getattr(message, "id", None) or getattr(
                 getattr(interaction, "message", None), "id", None
@@ -73,7 +74,10 @@ class Controller:
             if record:
                 self.remember(msg_id, screen)
             return message
-        await interaction.response.send_message(view=active_view, ephemeral=ephemeral)
+        kwargs = {"view": active_view, "ephemeral": ephemeral}
+        if files:
+            kwargs["files"] = files
+        await interaction.response.send_message(**kwargs)
         return None
 
     def require(self, interaction, *, superuser=False):
@@ -256,7 +260,10 @@ class Controller:
             while alive():
                 loading_screen = self.ui.loading(page, tick, previous)
                 await interaction.edit_original_response(
-                    content=None, embeds=[], view=AppView(self, loading_screen)
+                    content=None,
+                    embeds=[],
+                    attachments=loading_screen.attachments(),
+                    view=AppView(self, loading_screen),
                 )
                 tick += 1
                 await asyncio.sleep(2)

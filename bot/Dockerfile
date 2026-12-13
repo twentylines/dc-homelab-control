@@ -3,7 +3,8 @@ FROM python:3.12-alpine
 WORKDIR /app
 
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt \
+RUN apk add --no-cache font-inter font-jetbrains-mono \
+    && pip install --no-cache-dir -r requirements.txt \
     && addgroup -g 1000 bot && adduser -D -u 1000 -G bot bot
 COPY homelab_bot ./homelab_bot
 COPY legacy_healthcheck.py /usr/local/bin/node
