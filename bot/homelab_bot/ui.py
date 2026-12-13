@@ -1189,6 +1189,8 @@ class Renderer:
                     f"`{clean(bot.get('current'))}` → **`{clean(bot.get('latest'))}`** · "
                     f"{size(bot.get('asset_size'))} · {ver}"
                 )
+                if not bot.get("update_supported") and bot.get("detail"):
+                    bot_desc += f"\n-# ⚠ {safe_error(bot['detail'])}"
             else:
                 bot_desc = (
                     f"⚪ **{self.cfg.bot_name}** · `{channel}`\n"
