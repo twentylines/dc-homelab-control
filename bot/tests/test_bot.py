@@ -286,28 +286,29 @@ class BotTests(FixtureCase):
                 "services",
                 "tasks",
                 "storage",
+                "updates",
+                "status",
                 "media",
                 "minecraft",
-                "status",
                 "network",
-                "updates",
                 "wake",
                 "settings",
             ],
         )
-        # Home is strictly native text + ANSI Components V2 (zero PNG MediaGallery images)
+        # Home is a single clean card with zero PNG MediaGallery images and zero code blocks
+        self.assertEqual(len(screen.cards), 1)
         galleries = [
             item for item in view.walk_children() if isinstance(item, discord.ui.MediaGallery)
         ]
         self.assertEqual(len(galleries), 0)
         self.assertEqual(screen.attachments(), [])
-        self.assertIn("```ansi", screen.plain_text())
-        # All interactive controls on Home are native Buttons embedded inside Sections and dock ActionRow
+        self.assertNotIn("```", screen.plain_text())
+        # All interactive controls on Home are native Buttons embedded inside the card
         self.assertTrue(
             all(isinstance(widget, discord.ui.Button) for widget, _ in view.interactive_items)
         )
         sections = [item for item in view.walk_children() if isinstance(item, discord.ui.Section)]
-        self.assertEqual(len(sections), 6)  # header + 5 interactive module cards
+        self.assertEqual(len(sections), 1)  # clean header with Refresh action
         for widget, definition in view.interactive_items:
             with self.subTest(section=definition.value):
                 request = interaction()

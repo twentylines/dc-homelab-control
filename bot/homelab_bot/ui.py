@@ -20,25 +20,10 @@ COLORS = {
     "live": 0x0EA5E9,
     "muted": 0x52525B,
 }
-GLYPHS = ("◓", "◑", "◒", "◐")
+GLYPHS = ("·", "··", "···", "··")
 PAGE_SIZE = 6
 MAX_COMPONENTS = 40
 MAX_TEXT_CHARS = 3950
-
-# Standard Discord ANSI SGR codes (natively rendered in ```ansi blocks at full readable font size).
-A_RST = "\x1b[0m"
-A_DIM = "\x1b[0;30m"
-A_MUTED = "\x1b[0;37m"
-A_BOLD = "\x1b[1;37m"
-A_GREEN = "\x1b[0;32m"
-A_BGREEN = "\x1b[1;32m"
-A_AMBER = "\x1b[0;33m"
-A_BAMBER = "\x1b[1;33m"
-A_RED = "\x1b[0;31m"
-A_BRED = "\x1b[1;31m"
-A_BLUE = "\x1b[0;34m"
-A_BBLUE = "\x1b[1;34m"
-A_CYAN = "\x1b[0;36m"
 
 PAGES = {
     "panel": "Home",
@@ -58,25 +43,6 @@ PAGES = {
     "audit": "Audit Log",
     "help": "Help",
     "ping": "Ping",
-}
-
-TIPS = {
-    "panel": "Click any module below or open the web app",
-    "status": "Live host telemetry and container runtime",
-    "services": "Click Inspect on any container for controls and logs",
-    "minecraft": "Click Manage on a server for resources and power actions",
-    "storage": "Mount capacity and SMART drive health",
-    "media": "Detected media stack, sessions and recent additions",
-    "tasks": "Container CPU can exceed 100% across multiple cores",
-    "network": "Endpoint checks include protocol and measured latency",
-    "updates": "Review release notes before installing an update",
-    "wake": "Send Wake-on-LAN packets to trusted local devices",
-    "controls": "Toggle controls inline; protected containers stay read-only",
-    "settings": "Changes persist across container restarts",
-    "rollback": "Only the owner-approved golden version is recommended",
-    "audit": "Most recent controller actions",
-    "help": "Slash commands jump straight to any screen",
-    "ping": "Controller timing includes gateway and DNS probes",
 }
 
 
@@ -109,6 +75,11 @@ def pct(value):
     return f"{n:.1f}%" if n is not None else "Not reported"
 
 
+def pct_int(value):
+    n = finite(value)
+    return f"{n:.0f}%" if n is not None else "N/A"
+
+
 def bar(value):
     n = finite(value)
     if n is None:
@@ -116,20 +87,6 @@ def bar(value):
     n = max(0, min(100, n))
     filled = min(10, int(n / 10 + 0.5))
     return "▰" * filled + "▱" * (10 - filled) + f" {n:.0f}%"
-
-
-def ansi_bar(value, *, width=10, normal=A_BOLD):
-    n = finite(value)
-    if n is None:
-        return f"{A_DIM}{'─' * width}{A_RST}  {A_MUTED}N/A{A_RST}"
-    n = max(0.0, min(100.0, n))
-    filled = min(width, int(round(n / 100.0 * width)))
-    col = A_BRED if n >= 90 else A_BAMBER if n >= 80 else normal
-    return f"{col}{'━' * filled}{A_DIM}{'─' * (width - filled)}{A_RST} {col}{n:3.0f}%{A_RST}"
-
-
-def ansi_block(lines: list[str]) -> str:
-    return "```ansi\n" + "\n".join(lines) + "\n```"
 
 
 def duration(value):
@@ -160,19 +117,6 @@ def os_name(data):
 
 def relative_now():
     return f"<t:{int(time.time())}:R>"
-
-
-def status_dot(state):
-    value = str(state or "").lower()
-    if value in {"healthy", "running", "online", "ok", "reachable", "enabled", "complete"}:
-        return "🟢"
-    if value in {"starting", "warn", "warning", "degraded", "incomplete", "restarting", "queued"}:
-        return "🟡"
-    if value in {"unhealthy", "unreachable", "offline", "bad", "critical", "failed", "error"}:
-        return "🔴"
-    if value == "protected":
-        return "🔒"
-    return "⚪"
 
 
 def field(embed, name, value, inline=False):
@@ -485,7 +429,7 @@ Panel = Screen
 def navigation(page="panel", parent=None):
     result = []
     if parent and parent != "panel":
-        result.append(Control(f"◀ {PAGES.get(parent, parent)}", "page", parent))
+        result.append(Control(f"Back to {PAGES.get(parent, parent)}", "page", parent))
     if page != "panel":
         result.append(Control("Home", "page", "panel"))
     return result
@@ -507,24 +451,21 @@ class Renderer:
             self.cfg.get("SERVER_NAME") or (host or {}).get("hostname") or "Home server", 80
         )
 
-    def header_text(self, title, *, subtitle="", crumb=None, host=None):
-        parts = [self.cfg.bot_name.upper()]
-        if host:
-            parts.append(self.server_label(host).upper())
-        if crumb:
-            parts.append(crumb.upper())
-        lines = [f"-# {'  ›  '.join(parts)}", f"## {clean(title, 100)}"]
+    def header_text(self, title, *, subtitle="", host=None):
+        lines = [f"## {clean(title, 100)}"]
         if subtitle:
-            lines.append(subtitle)
+            lines.append(f"-# {subtitle}")
+        elif host:
+            lines.append(f"-# {self.server_label(host)}")
         return "\n".join(lines)
 
-    def footer_line(self, tip=""):
+    def footer_line(self, note=""):
         stamp = f"Updated {relative_now()}"
-        return f"-# {stamp}  ·  {tip}" if tip else f"-# {stamp}"
+        return f"-# {stamp} · {note}" if note else f"-# {stamp}"
 
-    def card(self, title, *, subtitle="", crumb=None, kind="normal", host=None, action=None):
+    def card(self, title, *, subtitle="", kind="normal", host=None, action=None):
         card = Card(accent=COLORS.get(kind, COLORS["normal"]))
-        head = self.header_text(title, subtitle=subtitle, crumb=crumb, host=host)
+        head = self.header_text(title, subtitle=subtitle, host=host)
         if action is not None:
             card.section(head, action)
         else:
@@ -532,7 +473,7 @@ class Renderer:
         card.divider()
         return card
 
-    # --- Classic Embed helper (retained strictly for external channel webhooks) ---
+    # --- Classic Embed helper (strictly for external channel webhooks) ---
 
     def embed(self, title, description="", *, kind="normal", tip="", host=None):
         if host is not None:
@@ -562,7 +503,7 @@ class Renderer:
         page="panel",
         refresh=None,
     ):
-        card = self.card(title, crumb=crumb, kind=kind, action=refresh)
+        card = self.card(title, subtitle=crumb or "", kind=kind, action=refresh)
         card.text(body)
         if nav:
             card.divider()
@@ -572,22 +513,22 @@ class Renderer:
 
     def notice_card(self, title, body, *, kind="ok"):
         card = Card(accent=COLORS.get(kind, COLORS["ok"]))
-        card.text(f"-# {self.cfg.bot_name.upper()}  ·  NOTICE\n### {clean(title, 100)}\n{body}")
+        card.text(f"### {clean(title, 100)}\n{body}")
         return card
 
     def loading(self, page, tick=0, previous=None):
         label = PAGES.get(page, page).lower()
-        note = f"{GLYPHS[tick % 4]} Refreshing {label}…"
+        note = f"Refreshing {label}{GLYPHS[tick % 4]}"
         if isinstance(previous, Screen) and previous.cards:
             return previous.with_footer(note)
-        card = self.card(PAGES.get(page, page), crumb="LOADING", kind="normal")
-        card.text("Fetching the latest snapshot from the controller…")
+        card = self.card(PAGES.get(page, page), kind="normal")
+        card.text("Loading latest status…")
         card.text(f"-# {note}")
         return Screen([card], page=page).fit()
 
     def working(self, title="Working", detail="Waiting for the confirmed action to finish."):
-        card = self.card(title, crumb="IN PROGRESS", kind="live")
-        card.text(f"◓ {detail}")
+        card = self.card(title, subtitle="In progress", kind="live")
+        card.text(detail)
         card.text(self.footer_line("Please wait for verification"))
         return Screen([card], page="working").fit()
 
@@ -597,18 +538,18 @@ class Renderer:
             for k, v in self.cfg.values.items()
             if any(word in k for word in ("TOKEN", "SECRET", "PASSWORD", "API_KEY", "WEBHOOK"))
         ]
-        card = self.card("Request needs attention", crumb="ERROR", kind="bad")
+        card = self.card("Request needs attention", kind="bad")
         card.text(safe_error(error, secrets_list))
         card.divider()
         card.actions(
-            Control("↻ Retry", "page", "panel", discord.ButtonStyle.primary),
+            Control("Retry", "page", "panel", discord.ButtonStyle.primary),
             Control("Home", "page", "panel"),
         )
-        card.text(self.footer_line("Check the reported issue and try again"))
+        card.text(self.footer_line())
         return Screen([card], page="error").fit()
 
     def confirmation(self, title, description, *, notes=None):
-        card = self.card(title, crumb="CONFIRMATION REQUIRED", kind="warn")
+        card = self.card(title, subtitle="Confirmation required", kind="warn")
         card.text(description)
         if notes:
             trimmed = str(notes).strip()[:1600]
@@ -621,10 +562,10 @@ class Renderer:
             Control("Cancel", "cancel"),
             Control("Home", "page", "panel"),
         )
-        card.text(self.footer_line("Confirmation expires after 60 seconds"))
+        card.text(self.footer_line("Expires in 60 seconds"))
         return Screen([card], page="confirm").fit()
 
-    # --- Assessment & ANSI Telemetry Helpers ---
+    # --- Assessment & Clean Telemetry Helpers ---
 
     def assessment(self, data, services=(), media=(), summary=None):
         issues = []
@@ -656,67 +597,67 @@ class Renderer:
                 issues.append(text)
         return issues
 
-    def telemetry_ansi(self, data, *, max_disks=3):
+    def system_summary(self, data, *, max_disks=3, verbose_disks=False):
         mem = data.get("memory") or {}
         mem_pct = 100 * mem.get("used", 0) / mem["total"] if mem.get("total") else None
         temp = finite(data.get("temperature_c"))
-        temp_str = (
-            f"  {A_AMBER if temp >= 70 else A_MUTED}{temp:.0f}°C{A_RST}" if temp is not None else ""
-        )
+        temp_part = f" ({temp:.0f}°C)" if temp is not None else ""
         containers = data.get("containers") or {}
         running = containers.get("running", "?")
         total = containers.get("total", "?")
         unhealthy = len(containers.get("unhealthy") or [])
-        c_col = A_BRED if unhealthy else A_BGREEN
+        unhealthy_part = f" · {unhealthy} unhealthy" if unhealthy else ""
 
         lines = [
-            f"{A_MUTED}{'CPU':<10}{A_RST}{ansi_bar(data.get('cpu_percent'), normal=A_BBLUE)}{temp_str}",
-            f"{A_MUTED}{'Memory':<10}{A_RST}{ansi_bar(mem_pct)}  {A_MUTED}{size(mem.get('used'))} / {size(mem.get('total'))}{A_RST}",
-            f"{A_MUTED}{'Docker':<10}{A_RST}{c_col}{running}/{total} running{A_RST}  {A_MUTED}Up {duration(data.get('uptime_seconds'))}{A_RST}",
+            f"**CPU** {pct_int(data.get('cpu_percent'))}{temp_part}  ·  **Memory** {pct_int(mem_pct)} ({size(mem.get('used'))} / {size(mem.get('total'))})",
+            f"**Containers** {running} of {total} running{unhealthy_part}",
         ]
         disks = data.get("storage") or []
-        for disk in disks[:max_disks]:
-            lbl = clean(disk.get("label") or "Disk", 10)
-            lines.append(
-                f"{A_MUTED}{lbl:<10}{A_RST}{ansi_bar(disk.get('percent'))}  {A_MUTED}{size(disk.get('used'))} / {size(disk.get('total'))}{A_RST}"
-            )
-        info = data.get("container_os") or {}
-        ctl = (
-            f" · {clean(info.get('pretty_name') or info.get('name') or info.get('id'), 22)}"
-            if info.get("id") and info.get("id") != "unknown"
-            else ""
-        )
-        lines.append(
-            f"{A_MUTED}{'Host OS':<10}{A_RST}{A_BOLD}{os_name(data)}{A_RST}{A_MUTED}{ctl}{A_RST}"
-        )
-        return ansi_block(lines)
+        if disks:
+            if verbose_disks:
+                disk_lines = [
+                    f"**{clean(d.get('label') or 'Volume', 40)}** {pct_int(d.get('percent'))} · {size(d.get('used'))} / {size(d.get('total'))} ({size(d.get('free'))} free)"
+                    for d in disks[:max_disks]
+                ]
+                lines.append("\n".join(disk_lines))
+            else:
+                compact = "  ·  ".join(
+                    f"{clean(d.get('label') or 'Disk', 24)} **{pct_int(d.get('percent'))}** ({size(d.get('free'))} free)"
+                    for d in disks[:max_disks]
+                )
+                lines.append(f"**Storage** {compact}")
+        return "\n".join(lines)
 
     def software(self, updates, host):
         lines = []
         bot = (updates or {}).get("bot") or {}
         if bot.get("configured"):
-            channel = "Beta channel" if bot.get("channel") == "beta" else "Stable channel"
+            channel = "Beta" if bot.get("channel") == "beta" else "Stable"
             if bot.get("available") is False:
-                lines.append(f"🟡 **{channel}** · GitHub check unavailable")
+                lines.append(f"**{self.cfg.bot_name}** ({channel}) — release check unavailable")
             elif bot.get("update_available"):
                 lines.append(
-                    f"🟢 **{channel}** · `{clean(bot.get('current'))}` → **`{clean(bot.get('latest'))}`**"
+                    f"**{self.cfg.bot_name}** ({channel}) — {clean(bot.get('current'))} → **{clean(bot.get('latest'))}** available"
                 )
             else:
-                lines.append(f"⚪ **{channel}** · `{clean(bot.get('current'))}` (current)")
+                lines.append(
+                    f"**{self.cfg.bot_name}** ({channel}) — {clean(bot.get('current'))} (current)"
+                )
         if updates and updates.get("available"):
             count = len(updates.get("updates", []))
-            dot = "🟢" if count else "⚪"
-            lines.append(f"{dot} **Runtipi apps** · {count} updates available")
+            lines.append(
+                f"**Runtipi apps** — {count} update{'s' if count != 1 else ''} available"
+                if count
+                else "**Runtipi apps** — up to date"
+            )
         if host and host.get("available"):
             count = host.get("pending_count")
-            dot = "🟡" if (count or 0) > 0 else "⚪"
             lines.append(
-                f"{dot} **{os_name(host)}** · {count if count is not None else 'Unknown'} pending"
+                f"**{os_name(host)}** — {count if count is not None else 'Unknown'} pending"
             )
         return "\n".join(lines) or "Update sources have not returned a status."
 
-    # --- Home & Overview Screens (Clean Native Multi-Card + ANSI) ---
+    # --- Home & Overview Screens (Single Clean Card, Zero Code Blocks) ---
 
     def home(
         self,
@@ -731,130 +672,87 @@ class Renderer:
         show_minecraft=True,
     ):
         issues = self.assessment(data, services, media, summary)
-        badge = (
-            f"🟡 **{len(issues)} item{'s' if len(issues) != 1 else ''} need attention**"
-            if issues
-            else "🟢 **All monitored systems healthy**"
-        )
-        hero = self.card(
+        sub = f"{os_name(data)} · Up {duration(data.get('uptime_seconds'))}"
+        card = self.card(
             self.server_label(data),
-            subtitle=badge,
+            subtitle=sub,
             kind="warn" if issues else "ok",
-            action=Control("↻ Refresh", "page", "panel", discord.ButtonStyle.primary),
+            action=Control("Refresh", "page", "panel"),
         )
-        parts = [self.telemetry_ansi(data, max_disks=3)]
+        parts = [self.system_summary(data, max_disks=3)]
         if issues:
-            extra = (
-                f"\n-# +{len(issues) - 3} more — open Services to inspect"
-                if len(issues) > 3
-                else ""
-            )
-            parts.append("> **Attention**\n" + "\n".join(f"> • {i}" for i in issues[:3]) + extra)
+            extra = f" (+{len(issues) - 2} more)" if len(issues) > 2 else ""
+            parts.append(f"-# Attention: {' · '.join(issues[:2])}{extra}")
+        has_updates = False
         if updates:
             bot_info = updates.get("bot") or {}
             app_count = len(updates.get("updates") or [])
-            if bot_info.get("update_available") or app_count:
-                parts.append(self.software(updates, None))
-        hero.text("\n".join(parts))
+            has_updates = bool(bot_info.get("update_available") or app_count)
+            if has_updates:
+                upd_bits = []
+                if bot_info.get("update_available"):
+                    upd_bits.append(f"Bot v{clean(bot_info.get('latest'))} ready")
+                if app_count:
+                    upd_bits.append(f"{app_count} app update{'s' if app_count != 1 else ''}")
+                parts.append(f"**Updates available** {' · '.join(upd_bits)}")
+        card.text("\n\n".join(parts))
+        card.divider()
 
-        # Card 2: Interactive module launcher
-        nav_card = Card(accent=COLORS["muted"])
-        containers = data.get("containers") or {}
-        running = containers.get("running", len(services))
-        total = containers.get("total", len(services))
-        unhealthy = len(containers.get("unhealthy") or [])
-        svc_sub = (
-            f"{running}/{total} running · {unhealthy} need attention"
-            if unhealthy
-            else f"{running}/{total} running · Docker containers"
-        )
-        nav_card.section(f"**Services**\n-# {svc_sub}", Control("Services", "page", "services"))
-
-        mem = data.get("memory") or {}
-        nav_card.section(
-            f"**Task Manager**\n-# CPU {pct(data.get('cpu_percent'))} · RAM {size(mem.get('used'))} · Live 1m monitor",
+        row1 = [
+            Control("Services", "page", "services"),
             Control("Tasks", "page", "tasks"),
-        )
-
-        disks = data.get("storage") or []
-        drives = data.get("drives") or []
-        drive_warn = sum(1 for d in drives if d.get("warning") or d.get("critical"))
-        st_sub = f"{len(disks)} mount{'s' if len(disks) != 1 else ''} · " + (
-            f"{drive_warn} drive warning{'s' if drive_warn != 1 else ''}"
-            if drive_warn
-            else f"{len(drives)} SMART drive{'s' if len(drives) != 1 else ''}"
-        )
-        nav_card.section(
-            f"**Storage & Drives**\n-# {st_sub}", Control("Storage", "page", "storage")
-        )
-
-        if show_media:
-            online_media = sum(bool(r.get("online")) for r in media)
-            media_sub = f"{online_media}/{len(media)} providers online"
-            if summary and summary.get("assessed") and not summary.get("complete"):
-                media_sub += " · Stack incomplete"
-            nav_card.section(f"**Media Stack**\n-# {media_sub}", Control("Media", "page", "media"))
-
-        if show_minecraft:
-            nav_card.section(
-                "**Minecraft**\n-# Servers, live resources, backups & console",
-                Control("Minecraft", "page", "minecraft"),
-            )
-
-        nav_card.divider()
-        has_updates = bool(
-            updates
-            and (
-                (updates.get("bot") or {}).get("update_available")
-                or len(updates.get("updates") or []) > 0
-            )
-        )
-        dock = [
-            Control("Status", "page", "status"),
-            Control("Network", "page", "network"),
+            Control("Storage", "page", "storage"),
             Control(
-                "Updates •" if has_updates else "Updates",
+                "Updates" + (" •" if has_updates else ""),
                 "page",
                 "updates",
                 discord.ButtonStyle.success if has_updates else discord.ButtonStyle.secondary,
             ),
-            Control("Wake", "page", "wake"),
-            Control("Settings", "page", "settings") if admin else Control("Help", "page", "help"),
-        ]
-        nav_card.actions(*dock)
-        if self.dashboard_url:
-            nav_card.actions(
-                Control(
-                    "Open Web Dashboard",
-                    "dashboard_link",
-                    style=discord.ButtonStyle.link,
-                    url=self.dashboard_url,
-                )
+            Control(
+                "Web App",
+                "dashboard_link",
+                style=discord.ButtonStyle.link,
+                url=self.dashboard_url,
             )
-        nav_card.text(self.footer_line(TIPS["panel"]))
-        return Screen([hero, nav_card], page="panel").fit()
+            if self.dashboard_url
+            else Control("Status", "page", "status"),
+        ]
+        row2 = []
+        if show_media:
+            row2.append(Control("Media", "page", "media"))
+        if show_minecraft:
+            row2.append(Control("Minecraft", "page", "minecraft"))
+        row2.append(Control("Network", "page", "network"))
+        row2.append(Control("Wake", "page", "wake"))
+        row2.append(
+            Control("Settings", "page", "settings") if admin else Control("Help", "page", "help")
+        )
+        card.actions(*row1)
+        card.actions(*row2)
+        card.text(self.footer_line())
+        return Screen([card], page="panel").fit()
 
     def overview(self, page, data, services=(), media=(), updates=None, summary=None):
         issues = self.assessment(data, services, media, summary)
         title = "Health" if page == "health" else "Status" if page == "status" else "Overview"
-        badge = (
-            f"🟡 **{len(issues)} item{'s' if len(issues) != 1 else ''} need attention**"
-            if issues
-            else "🟢 **All monitored systems healthy**"
-        )
+        sub = f"{self.server_label(data)} · {os_name(data)} · Up {duration(data.get('uptime_seconds'))}"
         card = self.card(
             title,
-            subtitle=badge,
-            crumb=title,
+            subtitle=sub,
             kind="warn" if issues else "ok",
-            host=data,
-            action=Control("↻ Refresh", "page", page, discord.ButtonStyle.primary),
+            action=Control("Refresh", "page", page),
         )
-        parts = [self.telemetry_ansi(data, max_disks=4)]
+        parts = [self.system_summary(data, max_disks=4, verbose_disks=True)]
+        info = data.get("container_os") or {}
+        if info.get("id") and info.get("id") != "unknown":
+            parts.append(
+                f"-# Control container: {clean(info.get('pretty_name') or info.get('name') or info.get('id'))}"
+            )
         if issues:
-            parts.append("> **Attention**\n" + "\n".join(f"> • {i}" for i in issues[:5]))
+            extra = f"\n-# +{len(issues) - 5} more in Services" if len(issues) > 5 else ""
+            parts.append("**Attention**\n" + "\n".join(f"- {i}" for i in issues[:5]) + extra)
         if updates:
-            parts.append("**Software**\n" + self.software(updates, None))
+            parts.append("**Updates**\n" + self.software(updates, None))
         card.text("\n\n".join(parts))
         card.divider()
         card.actions(
@@ -864,50 +762,39 @@ class Renderer:
             Control("Tasks", "page", "tasks"),
             Control("Updates", "page", "updates"),
         )
-        card.text(self.footer_line(TIPS.get(page, TIPS["status"])))
+        card.text(self.footer_line())
         return Screen([card], page=page).fit()
 
     def report(self, data, services, media, updates, host, summary):
         issues = self.assessment(data, services, media, summary)
-        badge = (
-            f"🟡 **{len(issues)} item{'s' if len(issues) != 1 else ''} need attention**"
-            if issues
-            else "🟢 **All monitored systems healthy**"
-        )
-        main_card = self.card(
-            "Detailed Homelab Report",
-            subtitle=badge,
-            crumb="REPORT",
+        card = self.card(
+            "Homelab Report",
+            subtitle=f"{self.server_label(data)} · {os_name(data)} · Up {duration(data.get('uptime_seconds'))}",
             kind="warn" if issues else "ok",
-            host=data,
-            action=Control("↻ Refresh", "page", "report", discord.ButtonStyle.primary),
+            action=Control("Refresh", "page", "report"),
         )
-        parts = [self.telemetry_ansi(data, max_disks=4)]
+        parts = [self.system_summary(data, max_disks=4, verbose_disks=True)]
         if issues:
-            parts.append("> **Attention**\n" + "\n".join(f"> • {i}" for i in issues[:5]))
-        parts.append("**Software & Updates**\n" + self.software(updates, host))
-        main_card.text("\n\n".join(parts))
-
-        svc_card = Card(accent=COLORS["muted"])
+            parts.append("**Attention**\n" + "\n".join(f"- {i}" for i in issues[:5]))
+        parts.append("**Software**\n" + self.software(updates, host))
         if services:
-            lines = [
-                f"{status_dot(s.get('health') or s.get('state'))} **{clean(s.get('label') or s.get('key'), 60)}** · `{clean(s.get('state'))}` · {clean(s.get('health'))}"
-                for s in services[:18]
+            svc_lines = [
+                f"- **{clean(s.get('label') or s.get('key'), 50)}** · {clean(s.get('state'))} ({clean(s.get('health'))})"
+                for s in services[:12]
             ]
-            if len(services) > 18:
-                lines.append(f"-# +{len(services) - 18} more containers in Services")
-            svc_card.text(f"### Containers ({len(services)})\n" + "\n".join(lines))
-        else:
-            svc_card.text("### Containers\nNo containers detected.")
-        svc_card.divider()
-        svc_card.actions(
+            if len(services) > 12:
+                svc_lines.append(f"-# +{len(services) - 12} more in Services")
+            parts.append(f"**Containers ({len(services)})**\n" + "\n".join(svc_lines))
+        card.text("\n\n".join(parts))
+        card.divider()
+        card.actions(
             Control("Home", "page", "panel"),
             Control("Services", "page", "services"),
             Control("Updates", "page", "updates"),
             Control("Audit Log", "page", "audit"),
         )
-        svc_card.text(self.footer_line("Snapshot report generated on demand"))
-        return Screen([main_card, svc_card], page="report").fit()
+        card.text(self.footer_line())
+        return Screen([card], page="report").fit()
 
     # --- Storage ---
 
@@ -918,46 +805,47 @@ class Renderer:
             d.get("warning") or d.get("critical") for d in drives
         )
         card = self.card(
-            "Storage & Drives",
-            subtitle=f"{len(disks)} volume{'s' if len(disks) != 1 else ''}  ·  {len(drives)} SMART drive{'s' if len(drives) != 1 else ''}",
-            crumb="STORAGE",
+            "Storage",
+            subtitle=f"{self.server_label(data)} · {len(disks)} volume{'s' if len(disks) != 1 else ''} · {len(drives)} drive{'s' if len(drives) != 1 else ''}",
             kind="warn" if warn else "normal",
-            host=data,
-            action=Control("↻ Refresh", "page", "storage", discord.ButtonStyle.primary),
+            action=Control("Refresh", "page", "storage"),
         )
         if disks:
-            lines = []
-            for disk in disks[:12]:
-                lbl = clean(disk.get("label") or "Volume", 14)
-                lines.append(
-                    f"{A_BOLD}{lbl:<14}{A_RST} {ansi_bar(disk.get('percent'))}  {A_MUTED}{size(disk.get('used'))} / {size(disk.get('total'))}{A_RST}"
-                )
-            card.text(ansi_block(lines))
+            lines = [
+                f"**{clean(d.get('label') or 'Volume', 40)}**  {pct_int(d.get('percent'))}\n"
+                f"-# {size(d.get('used'))} used of {size(d.get('total'))} · {size(d.get('free'))} free"
+                for d in disks[:12]
+            ]
+            card.text("\n".join(lines))
         else:
-            card.text("No storage mounts reported.")
+            card.text("No storage volumes reported.")
         card.divider()
         if drives:
             drive_lines = []
             for drive in drives[:10]:
-                dot = "🔴" if drive.get("critical") else "🟡" if drive.get("warning") else "🟢"
+                state = (
+                    "Critical"
+                    if drive.get("critical")
+                    else "Warning"
+                    if drive.get("warning")
+                    else clean(drive.get("state") or "Healthy")
+                )
                 temp = (
-                    f"  ·  `{drive['temperature_c']}°C`"
+                    f" · {drive['temperature_c']}°C"
                     if drive.get("temperature_c") is not None
                     else ""
                 )
-                drive_lines.append(
-                    f"{dot} **{clean(drive.get('model'), 80)}** · {clean(drive.get('state'))}{temp}"
-                )
-            card.text("**SMART Drive Health**\n" + "\n".join(drive_lines))
+                drive_lines.append(f"**{clean(drive.get('model'), 80)}**\n-# {state}{temp}")
+            card.text("**SMART Drives**\n" + "\n".join(drive_lines))
         else:
-            card.text("**SMART Drive Health**\nDrive monitoring has not returned a sample.")
+            card.text("**SMART Drives**\n-# No drive telemetry reported.")
         card.divider()
         card.actions(
             Control("Home", "page", "panel"),
             Control("Status", "page", "status"),
             Control("Tasks", "page", "tasks"),
         )
-        card.text(self.footer_line(TIPS["storage"]))
+        card.text(self.footer_line())
         return Screen([card], page="storage").fit()
 
     # --- Services & Inline Controls ---
@@ -972,12 +860,10 @@ class Renderer:
 
         if controlling:
             mode = policy.get("mode", "opt-out")
-            subtitle = (
-                f"Policy: `{mode}`  ·  {len(rows)} containers  ·  Page {page + 1}/{total_pages}"
-            )
+            subtitle = f"Policy: {mode} · {len(rows)} containers · Page {page + 1} of {total_pages}"
         else:
             subtitle = (
-                f"{len(rows)} containers  ·  {running} running  ·  Page {page + 1}/{total_pages}"
+                f"{running} of {len(rows)} running · Page {page + 1} of {total_pages}"
                 if rows
                 else "No containers detected"
             )
@@ -985,20 +871,18 @@ class Renderer:
         card = self.card(
             "Container Controls" if controlling else "Services",
             subtitle=subtitle,
-            crumb="SETTINGS › CONTROLS" if controlling else "SERVICES",
             kind="normal",
             action=Control(
-                "↻ Refresh",
+                "Refresh",
                 "controls_page" if controlling else "services_page",
                 page,
-                discord.ButtonStyle.primary,
             ),
         )
 
         if controlling:
             mode = policy.get("mode", "opt-out")
             mode_help = (
-                "Opt-out: new containers get controls unless disabled below."
+                "Opt-out: new containers are controllable unless disabled below."
                 if mode == "opt-out"
                 else "Opt-in: enable each container before it can be controlled."
             )
@@ -1006,23 +890,23 @@ class Renderer:
             card.divider()
 
         if not batch:
-            card.text("No containers detected. Start a Docker service, then refresh.")
+            card.text("No containers detected.")
         else:
             for item in batch:
                 label = clean(item.get("label") or item.get("key"), 70)
                 if controlling:
                     if item.get("protected"):
-                        row_text = f"🔒 **{label}**\n-# Protected · always read-only"
+                        row_text = f"**{label}**\n-# Protected · read-only"
                         btn = Control("Inspect", "control_detail", item["key"])
                     elif item.get("manageable"):
-                        row_text = f"🟢 **{label}**\n-# Controls enabled"
+                        row_text = f"**{label}**\n-# Controls enabled"
                         btn = (
                             Control("Disable", "control_toggle", (item["key"], False))
                             if admin
                             else Control("Inspect", "control_detail", item["key"])
                         )
                     else:
-                        row_text = f"⚪ **{label}**\n-# Read-only"
+                        row_text = f"**{label}**\n-# Read-only"
                         btn = (
                             Control(
                                 "Enable",
@@ -1035,11 +919,6 @@ class Renderer:
                         )
                     card.section(row_text, btn)
                 else:
-                    dot = (
-                        "🔒"
-                        if item.get("protected")
-                        else status_dot(item.get("health") or item.get("state"))
-                    )
                     access = (
                         "protected"
                         if item.get("protected")
@@ -1048,8 +927,8 @@ class Renderer:
                         else "read-only"
                     )
                     row_text = (
-                        f"{dot} **{label}**\n"
-                        f"-# {clean(item.get('state'))} · {clean(item.get('health'))} · {access}"
+                        f"**{label}**\n"
+                        f"-# {clean(item.get('state')).title()} · {clean(item.get('health'))} · {access}"
                     )
                     card.section(row_text, Control("Inspect", "service_detail", item["key"]))
 
@@ -1088,37 +967,35 @@ class Renderer:
 
         nav = []
         if controlling and admin:
-            nav.append(Control("◀ Settings", "page", "settings"))
+            nav.append(Control("Settings", "page", "settings"))
         nav.append(Control("Home", "page", "panel"))
         if page > 0:
             nav.append(
-                Control("◀ Prev", "controls_page" if controlling else "services_page", page - 1)
+                Control("Prev", "controls_page" if controlling else "services_page", page - 1)
             )
         if (page + 1) * PAGE_SIZE < len(rows):
             nav.append(
-                Control("Next ▶", "controls_page" if controlling else "services_page", page + 1)
+                Control("Next", "controls_page" if controlling else "services_page", page + 1)
             )
         if not controlling and admin:
             nav.append(Control("Controls", "page", "controls"))
         card.actions(*nav[:5])
-        card.text(self.footer_line(TIPS[name]))
+        card.text(self.footer_line())
         return Screen([card], page=name).fit()
 
     def service_detail(self, item, admin, control=False):
         label = clean(item.get("label") or item.get("key"), 80)
-        dot = "🔒" if item.get("protected") else status_dot(item.get("health") or item.get("state"))
         parent = "controls" if control else "services"
         refresh_key = "control_detail" if control else "service_detail"
         card = self.card(
             label,
-            subtitle=f"{dot} **{clean(item.get('state'))}**  ·  {clean(item.get('health'))}",
-            crumb=f"{PAGES[parent].upper()} › DETAIL",
+            subtitle=f"{clean(item.get('state')).title()} · {clean(item.get('health'))}",
             kind="bad"
             if item.get("health") in {"unhealthy", "unreachable"}
             else "ok"
             if item.get("state") == "running"
             else "muted",
-            action=Control("↻ Refresh", refresh_key, item["key"], discord.ButtonStyle.primary),
+            action=Control("Refresh", refresh_key, item["key"]),
         )
         access_text = (
             "Protected (read-only)"
@@ -1132,15 +1009,15 @@ class Renderer:
         )
         card.text(
             f"**Container**  `{clean(item.get('container'), 200)}`\n"
-            f"**Control access**  {access_text}\n"
-            f"**Status detail**  {detail}"
+            f"**Access**  {access_text}\n"
+            f"**Status**  {detail}"
         )
 
         if control:
             if admin and not item.get("protected"):
                 card.divider()
                 card.section(
-                    "**Toggle Container Controls**\n-# Enable or disable administrator lifecycle actions",
+                    "**Container controls**\n-# Allow or block administrator lifecycle actions",
                     Control(
                         "Disable controls" if item.get("manageable") else "Enable controls",
                         "control_toggle",
@@ -1165,7 +1042,7 @@ class Renderer:
                     action_row.append(
                         Control(action.title(), "service_action", (item["key"], action), style)
                     )
-            action_row.append(Control("Recent logs", "logs", item["key"]))
+            action_row.append(Control("Logs", "logs", item["key"]))
             if not item.get("protected"):
                 action_row.append(
                     Control(
@@ -1179,10 +1056,10 @@ class Renderer:
 
         card.divider()
         card.actions(
-            Control(f"◀ {PAGES[parent]}", "page", parent),
+            Control(f"Back to {PAGES[parent]}", "page", parent),
             Control("Home", "page", "panel"),
         )
-        card.text(self.footer_line("Container controls require administrator confirmation"))
+        card.text(self.footer_line())
         return Screen([card], page=parent).fit()
 
     # --- Updates & Rollback ---
@@ -1192,16 +1069,15 @@ class Renderer:
         apps = snapshot.get("updates") or []
         card = self.card(
             "Updates",
-            subtitle="Bot releases, host packages and Runtipi apps",
-            crumb="UPDATES",
+            subtitle="Controller releases, host OS packages and Runtipi apps",
             kind="ok" if (bot.get("update_available") or apps) else "normal",
-            action=Control("↻ Refresh", "page", "updates", discord.ButtonStyle.primary),
+            action=Control("Refresh", "page", "updates"),
         )
 
         if bot.get("configured"):
             channel = "Beta" if bot.get("channel") == "beta" else "Stable"
             if bot.get("available") is False:
-                bot_desc = f"🟡 **{self.cfg.bot_name}** · `{channel}`\n" + safe_error(
+                bot_desc = f"**{self.cfg.bot_name}** ({channel})\n" + safe_error(
                     bot.get("detail", "GitHub release check failed")
                 )
             elif bot.get("update_available"):
@@ -1209,16 +1085,16 @@ class Renderer:
                     "Verified archive" if bot.get("asset_verified") else "Awaiting verified archive"
                 )
                 bot_desc = (
-                    f"🟢 **{self.cfg.bot_name}** · `{channel}`\n"
-                    f"`{clean(bot.get('current'))}` → **`{clean(bot.get('latest'))}`** · "
+                    f"**{self.cfg.bot_name}** ({channel})\n"
+                    f"{clean(bot.get('current'))} → **{clean(bot.get('latest'))}** · "
                     f"{size(bot.get('asset_size'))} · {ver}"
                 )
                 if not bot.get("update_supported") and bot.get("detail"):
-                    bot_desc += f"\n-# ⚠ {safe_error(bot['detail'])}"
+                    bot_desc += f"\n-# {safe_error(bot['detail'])}"
             else:
                 bot_desc = (
-                    f"⚪ **{self.cfg.bot_name}** · `{channel}`\n"
-                    f"Running `{clean(bot.get('current'))}` · Up to date"
+                    f"**{self.cfg.bot_name}** ({channel})\n"
+                    f"Running {clean(bot.get('current'))} · Up to date"
                 )
             can_update_bot = (
                 admin
@@ -1230,7 +1106,7 @@ class Renderer:
                 card.section(
                     bot_desc,
                     Control(
-                        "Update · " + clean(bot.get("latest"), 35),
+                        "Update to " + clean(bot.get("latest"), 35),
                         "bot_update",
                         style=discord.ButtonStyle.success,
                     ),
@@ -1249,9 +1125,9 @@ class Renderer:
             if host.get("available"):
                 pending = host.get("pending_count")
                 sec = host.get("security_count")
+                sec_str = f" · {sec} security" if sec is not None else ""
                 lines.append(
-                    f"Pending: `{pending if pending is not None else 'Unknown'}`  ·  "
-                    f"Security: `{sec if sec is not None else 'Not reported'}`  ·  Phase: `{phase}`"
+                    f"{pending if pending is not None else 'Unknown'} pending{sec_str} · {phase}"
                 )
             else:
                 lines.append(safe_error(host.get("detail", "Host update check unavailable")))
@@ -1261,9 +1137,9 @@ class Renderer:
                     f"-# Control container: {clean(info.get('pretty_name') or info.get('name') or info.get('id'))}"
                 )
             if host.get("reboot_required"):
-                lines.append("-# A separately confirmed restart is required.")
+                lines.append("-# Restart required after confirmation.")
             if host.get("deferred_packages"):
-                lines.append(f"-# {len(host['deferred_packages'])} packages deferred by the host.")
+                lines.append(f"-# {len(host['deferred_packages'])} packages deferred.")
             host_text = "\n".join(lines)
             host_btn = None
             if (
@@ -1293,7 +1169,7 @@ class Renderer:
             card.divider()
             if apps:
                 app_lines = [
-                    f"• **{clean(a.get('label'), 60)}** · `{clean(a.get('current'))}` → `{clean(a.get('latest'))}`"
+                    f"- **{clean(a.get('label'), 60)}** · {clean(a.get('current'))} → {clean(a.get('latest'))}"
                     for a in apps[:8]
                 ]
                 if len(apps) > 8:
@@ -1304,7 +1180,7 @@ class Renderer:
                 else:
                     card.text(app_text)
             else:
-                card.text("**Runtipi Apps**\n⚪ All eligible apps are current.")
+                card.text("**Runtipi Apps**\nAll eligible apps are current.")
 
         card.divider()
         if admin and apps:
@@ -1329,7 +1205,7 @@ class Renderer:
         if admin:
             nav.append(Control("Update settings", "page", "settings/updates"))
         card.actions(*nav)
-        card.text(self.footer_line(TIPS["updates"]))
+        card.text(self.footer_line())
         return Screen([card], page="updates").fit()
 
     def rollback(self, release):
@@ -1341,15 +1217,13 @@ class Renderer:
         ]
         card = self.card(
             "Rollback Options",
-            subtitle=f"Current version `{clean(release.get('current'))}`",
-            crumb="UPDATES › ROLLBACK",
+            subtitle=f"Current version {clean(release.get('current'))}",
             kind="warn",
-            action=Control("↻ Refresh", "rollback", None, discord.ButtonStyle.primary),
+            action=Control("Refresh", "rollback", None),
         )
         card.text(
-            "> Only the owner-approved golden version is recommended. Every other version is not "
-            "recommended and may be broken or obsolete. Much older versions may be incompatible "
-            "with your current configuration and data."
+            "Only the owner-approved golden version is recommended. Other versions are not "
+            "recommended and may be broken, obsolete, or incompatible with your current data."
         )
         card.divider()
         seen = set()
@@ -1360,9 +1234,9 @@ class Renderer:
             seen.add(version)
             is_golden = (item.get("quick_role") or item.get("approval")) == "golden"
             role = (
-                "🟢 Owner-approved golden version"
+                "Owner-approved golden version"
                 if is_golden
-                else "🟡 Last major release · not recommended"
+                else "Last major release · not recommended"
             )
             card.section(
                 f"**v{clean(version)}**\n-# {role} · {size(item.get('asset_size'))}",
@@ -1376,7 +1250,7 @@ class Renderer:
         if release.get("rollback_available") and release.get("rollback_source") == "local":
             version = clean(release.get("rollback_version") or "unlabelled version")
             card.section(
-                f"**Retained legacy images** (`{version}`)\n-# Stored locally · not recommended",
+                f"**Retained legacy images** ({version})\n-# Stored locally · not recommended",
                 Control("Rollback to retained legacy", "rollback_retained"),
             )
         if options:
@@ -1400,10 +1274,10 @@ class Renderer:
 
         card.divider()
         card.actions(
-            Control("◀ Updates", "page", "updates"),
+            Control("Back to Updates", "page", "updates"),
             Control("Home", "page", "panel"),
         )
-        card.text(self.footer_line(TIPS["rollback"]))
+        card.text(self.footer_line())
         return Screen([card], page="rollback").fit()
 
     # --- Task Manager ---
@@ -1418,26 +1292,24 @@ class Renderer:
         docker, host = snapshot.get("docker") or {}, snapshot.get("host_memory") or {}
         mem_pct = 100 * host.get("used", 0) / host["total"] if host.get("total") else None
 
-        sub = f"{docker.get('sampled', len(rows))}/{docker.get('running', len(rows))} sampled  ·  Page {page + 1}/{total_pages}"
+        sub = f"{docker.get('sampled', len(rows))} of {docker.get('running', len(rows))} sampled · Page {page + 1} of {total_pages}"
         if live:
-            sub += "  ·  🔴 **LIVE (1m)**"
+            sub += " · Live (1m)"
 
         card = self.card(
             "Task Manager",
             subtitle=sub,
-            crumb="TASKS",
             kind="live" if live else "normal",
             action=Control(
-                "■ Stop live" if live else "● Live 1m",
+                "Stop live" if live else "Live 1m",
                 "tasks_stop" if live else "tasks_live",
                 style=discord.ButtonStyle.danger if live else discord.ButtonStyle.primary,
             ),
         )
-        summary_lines = [
-            f"{A_MUTED}{'Host RAM':<10}{A_RST}{ansi_bar(mem_pct)}  {A_MUTED}{size(host.get('used'))} / {size(host.get('total'))}{A_RST}",
-            f"{A_MUTED}{'Docker':<10}{A_RST}{A_BBLUE}CPU {pct(docker.get('cpu_percent'))}{A_RST}  {A_MUTED}Working set {size(docker.get('memory_used'))}{A_RST}",
-        ]
-        card.text(ansi_block(summary_lines))
+        card.text(
+            f"**Host memory** {pct_int(mem_pct)} ({size(host.get('used'))} / {size(host.get('total'))})\n"
+            f"**Docker total** CPU {pct(docker.get('cpu_percent'))} · Working set {size(docker.get('memory_used'))}"
+        )
         card.divider()
 
         if not batch:
@@ -1446,7 +1318,7 @@ class Renderer:
             for row in batch:
                 label = clean(row.get("label") or row.get("name"), 70)
                 card.section(
-                    f"**{label}**\n-# CPU `{pct(row.get('cpu_percent'))}`  ·  RAM `{size(row.get('memory_used'))}`  ·  PIDs `{row.get('pids', '—')}`",
+                    f"**{label}**\n-# CPU {pct(row.get('cpu_percent'))} · RAM {size(row.get('memory_used'))} · {row.get('pids', '—')} PIDs",
                     Control("Details", "task_detail", row["id"]),
                 )
 
@@ -1469,47 +1341,42 @@ class Renderer:
                 )
             )
 
-        nav = [Control("Home", "page", "panel"), Control("↻ Refresh", "tasks_page", page)]
+        nav = [Control("Home", "page", "panel"), Control("Refresh", "tasks_page", page)]
         if page > 0:
-            nav.append(Control("◀ Prev", "tasks_page", page - 1))
+            nav.append(Control("Prev", "tasks_page", page - 1))
         if (page + 1) * PAGE_SIZE < len(rows):
-            nav.append(Control("Next ▶", "tasks_page", page + 1))
+            nav.append(Control("Next", "tasks_page", page + 1))
         card.actions(*nav[:5])
-        card.text(self.footer_line(TIPS["tasks"]))
+        card.text(self.footer_line())
         return Screen([card], page="tasks").fit()
 
     def task_detail(self, task):
         label = clean(task.get("label") or task.get("name"), 80)
         card = self.card(
             label,
-            subtitle="Read-only container resource counters",
-            crumb="TASKS › DETAIL",
+            subtitle="Container resource counters",
             kind="normal",
-            action=Control("↻ Refresh", "task_detail", task["id"], discord.ButtonStyle.primary),
+            action=Control("Refresh", "task_detail", task["id"]),
         )
         mem_used = finite(task.get("memory_used"))
         mem_limit = finite(task.get("memory_limit"))
         mem_pct = (
-            (100.0 * mem_used / mem_limit)
+            f" ({100.0 * mem_used / mem_limit:.0f}%)"
             if (mem_used is not None and mem_limit and mem_limit > 0)
-            else None
+            else ""
         )
         card.text(
-            ansi_block(
-                [
-                    f"{A_MUTED}{'CPU':<10}{A_RST}{A_BBLUE}{pct(task.get('cpu_percent'))}{A_RST}",
-                    f"{A_MUTED}{'Memory':<10}{A_RST}{ansi_bar(mem_pct)}  {A_MUTED}{size(mem_used)} / {size(mem_limit)}{A_RST}",
-                    f"{A_MUTED}{'PIDs':<10}{A_RST}{A_BOLD}{task.get('pids', 'Not reported')}{A_RST}",
-                    f"{A_MUTED}{'Network':<10}{A_RST}{A_GREEN}↓ {size(task.get('network_rx'))}{A_RST}  {A_CYAN}↑ {size(task.get('network_tx'))}{A_RST}",
-                ]
-            )
+            f"**CPU**  {pct(task.get('cpu_percent'))}\n"
+            f"**Memory**  {size(mem_used)} / {size(mem_limit)}{mem_pct}\n"
+            f"**PIDs**  {task.get('pids', 'Not reported')}\n"
+            f"**Network**  {size(task.get('network_rx'))} received · {size(task.get('network_tx'))} sent"
         )
         card.divider()
         card.actions(
-            Control("◀ Task Manager", "page", "tasks"),
+            Control("Back to Tasks", "page", "tasks"),
             Control("Home", "page", "panel"),
         )
-        card.text(self.footer_line("Resource counters are read-only"))
+        card.text(self.footer_line())
         return Screen([card], page="tasks").fit()
 
     # --- Minecraft ---
@@ -1524,41 +1391,23 @@ class Renderer:
                 if selected.get("running")
                 else "Offline"
             )
-            dot = (
-                "🟡"
-                if selected.get("state") == "unknown"
-                else "🟢"
-                if selected.get("running")
-                else "🔴"
-            )
             card = self.card(
                 clean(selected.get("name"), 80),
-                subtitle=f"{dot} **{state}**  ·  `{clean(selected.get('panel'))}`",
-                crumb="MINECRAFT › SERVER",
+                subtitle=f"{state} · {clean(selected.get('panel'))}",
                 kind="ok" if selected.get("running") else "muted",
-                action=Control(
-                    "↻ Refresh", "mc_detail", selected["id"], discord.ButtonStyle.primary
-                ),
+                action=Control("Refresh", "mc_detail", selected["id"]),
             )
             mem_used = finite(r.get("memory_used"))
             mem_limit = finite(r.get("memory_limit"))
-            mem_pct = (
-                (100.0 * mem_used / mem_limit)
-                if (mem_used is not None and mem_limit and mem_limit > 0)
-                else None
-            )
+            mem_line = size(mem_used) + (f" / {size(mem_limit)}" if mem_limit else "")
             card.text(
-                ansi_block(
-                    [
-                        f"{A_MUTED}{'CPU':<10}{A_RST}{A_BBLUE}{pct(r.get('cpu_percent'))}{A_RST}",
-                        f"{A_MUTED}{'Memory':<10}{A_RST}{ansi_bar(mem_pct)}  {A_MUTED}{size(mem_used)}{(' / ' + size(mem_limit)) if mem_limit else ''}{A_RST}",
-                        f"{A_MUTED}{'PIDs':<10}{A_RST}{A_BOLD}{r.get('pids', 'Not reported')}{A_RST}  {A_MUTED}Disk {size(r.get('disk_used'))}{A_RST}",
-                        f"{A_MUTED}{'Network':<10}{A_RST}{A_GREEN}↓ {size(r.get('network_rx'))}{A_RST}  {A_CYAN}↑ {size(r.get('network_tx'))}{A_RST}",
-                    ]
-                )
+                f"**CPU**  {pct(r.get('cpu_percent'))}\n"
+                f"**Memory**  {mem_line}\n"
+                f"**PIDs**  {r.get('pids', 'Not reported')}  ·  **Disk**  {size(r.get('disk_used'))}\n"
+                f"**Network**  {size(r.get('network_rx'))} received · {size(r.get('network_tx'))} sent"
             )
             if selected.get("resource_error"):
-                card.text(f"-# ⚠ {safe_error(selected['resource_error'])}")
+                card.text(f"-# {safe_error(selected['resource_error'])}")
             if admin and selected.get("manageable") and not selected.get("protected"):
                 card.divider()
                 actions = (
@@ -1583,10 +1432,10 @@ class Renderer:
                 card.actions(*btns)
             card.divider()
             card.actions(
-                Control("◀ Minecraft", "page", "minecraft"),
+                Control("Back to Minecraft", "page", "minecraft"),
                 Control("Home", "page", "panel"),
             )
-            card.text(self.footer_line("Power actions require administrator confirmation"))
+            card.text(self.footer_line())
             return Screen([card], page="minecraft").fit()
 
         total_pages = max(1, (len(servers) + PAGE_SIZE - 1) // PAGE_SIZE)
@@ -1595,23 +1444,17 @@ class Renderer:
         online = sum(1 for s in servers if s.get("running"))
         card = self.card(
             "Minecraft",
-            subtitle=f"{online}/{len(servers)} online  ·  Page {page + 1}/{total_pages}"
+            subtitle=f"{online} of {len(servers)} online · Page {page + 1} of {total_pages}"
             if servers
             else "No Minecraft servers detected",
-            crumb="MINECRAFT",
             kind="ok" if online else "normal",
-            action=Control("↻ Refresh", "mc_page", page, discord.ButtonStyle.primary),
+            action=Control("Refresh", "mc_page", page),
         )
         if not batch:
-            card.text(
-                "No Minecraft servers detected. Configure your panel or start a Minecraft container, then refresh."
-            )
+            card.text("No Minecraft servers detected.")
         else:
             for row in batch:
                 r = row.get("resources") or {}
-                dot = (
-                    "🟡" if row.get("state") == "unknown" else "🟢" if row.get("running") else "🔴"
-                )
                 state = (
                     "Unknown"
                     if row.get("state") == "unknown"
@@ -1623,8 +1466,8 @@ class Renderer:
                     f" / {size(r['memory_limit'])}" if r.get("memory_limit") else ""
                 )
                 line = (
-                    f"{dot} **{clean(row.get('name'), 70)}** · `{clean(row.get('panel'))}`\n"
-                    f"-# {state} · CPU {pct(r.get('cpu_percent'))} · RAM {ram}"
+                    f"**{clean(row.get('name'), 70)}**\n"
+                    f"-# {state} · {clean(row.get('panel'))} · CPU {pct(r.get('cpu_percent'))} · RAM {ram}"
                 )
                 card.section(line, Control("Manage", "mc_detail", row["id"]))
 
@@ -1644,18 +1487,17 @@ class Renderer:
             )
         nav = [Control("Home", "page", "panel")]
         if page > 0:
-            nav.append(Control("◀ Prev", "mc_page", page - 1))
+            nav.append(Control("Prev", "mc_page", page - 1))
         if (page + 1) * PAGE_SIZE < len(servers):
-            nav.append(Control("Next ▶", "mc_page", page + 1))
+            nav.append(Control("Next", "mc_page", page + 1))
         card.actions(*nav)
-        card.text(self.footer_line(TIPS["minecraft"]))
+        card.text(self.footer_line())
         return Screen([card], page="minecraft").fit()
 
     # --- Media & Network ---
 
     def provider(self, row):
         state = "Online" if row.get("online") else "Unreachable"
-        dot = "🟢" if row.get("online") else "🔴"
         process_only = row.get("health_source") in {"docker", "process"} and not row.get(
             "probe_type"
         )
@@ -1663,37 +1505,35 @@ class Renderer:
             state = "Container running"
         latency = finite(row.get("latency_ms")) if not process_only else None
         timing = (
-            f" · {clean(row.get('probe_type') or 'probe')} `{latency:.0f} ms`"
+            f" · {clean(row.get('probe_type') or 'probe')} {latency:.0f} ms"
             if latency is not None
             else ""
         )
-        return f"{dot} **{clean(row.get('label') or row.get('id'))}** · {state}{timing}"
+        return f"**{clean(row.get('label') or row.get('id'))}** — {state}{timing}"
 
     def media(self, rows, jelly, plex, host, usage, summary):
         online = sum(bool(r.get("online")) for r in rows)
         incomplete = bool(summary and summary.get("assessed") and not summary.get("complete"))
         card = self.card(
             "Media Stack",
-            subtitle=f"{online}/{len(rows)} providers online"
-            + ("  ·  🟡 Incomplete" if incomplete else "")
+            subtitle=f"{online} of {len(rows)} online" + (" · Incomplete" if incomplete else "")
             if rows
             else "No media services detected",
-            crumb="MEDIA",
             kind="warn" if incomplete or (rows and online < len(rows)) else "normal",
             host=host or {},
-            action=Control("↻ Refresh", "page", "media", discord.ButtonStyle.primary),
+            action=Control("Refresh", "page", "media"),
         )
         top_lines = []
         if summary and summary.get("assessed"):
             top_lines.append(
-                "**Stack**  🟢 Complete"
+                "**Stack**  Complete"
                 if summary.get("complete")
-                else "**Stack**  🟡 Incomplete · Missing: "
+                else "**Stack**  Incomplete · Missing: "
                 + ", ".join(map(clean, summary.get("missing", [])))
             )
         if usage and usage.get("available"):
             top_lines.append(
-                f"**Resources**  CPU `{pct(usage.get('cpu_percent'))}`  ·  RAM `{size(usage.get('memory_used'))}`"
+                f"**Resources**  CPU {pct(usage.get('cpu_percent'))} · RAM {size(usage.get('memory_used'))}"
             )
         if rows:
             top_lines.append("\n".join(self.provider(r) for r in rows))
@@ -1710,7 +1550,7 @@ class Renderer:
             if sessions:
                 p_lines.append(
                     "\n".join(
-                        f"▶ **{clean(s.get('title'))}** — {clean(s.get('user'))} · {clean(s.get('device'))} · `{clean(s.get('play_method') or s.get('state'))}`"
+                        f"- **{clean(s.get('title'))}** · {clean(s.get('user'))} · {clean(s.get('device'))} ({clean(s.get('play_method') or s.get('state'))})"
                         for s in sessions[:6]
                     )
                 )
@@ -1727,11 +1567,11 @@ class Renderer:
                     added.append(title)
                     seen.add(title)
             if added:
-                p_lines.append("**Recently added**\n" + "\n".join(f"• {a}" for a in added[:6]))
+                p_lines.append("**Recently added**\n" + "\n".join(f"- {a}" for a in added[:6]))
             library = playback.get("library") or {}
             if library:
                 p_lines.append(
-                    "**Library**  " + "  ·  ".join(f"{clean(k)} `{v}`" for k, v in library.items())
+                    "**Library**  " + " · ".join(f"{clean(k)} {v}" for k, v in library.items())
                 )
             if playback.get("detail"):
                 p_lines.append(f"-# {safe_error(playback['detail'])}")
@@ -1752,21 +1592,20 @@ class Renderer:
             Control("Services", "page", "services"),
             Control("Storage", "page", "storage"),
         )
-        card.text(self.footer_line(TIPS["media"]))
+        card.text(self.footer_line())
         return Screen([card], page="media").fit()
 
     def network(self, providers, summary, host, connectivity):
         online = sum(bool(p.get("online")) for p in providers)
         incomplete = bool(summary and summary.get("assessed") and not summary.get("complete"))
         card = self.card(
-            "Network & DNS",
-            subtitle=f"{online}/{len(providers)} providers online"
+            "Network",
+            subtitle=f"{online} of {len(providers)} providers online"
             if providers
             else "No network providers detected",
-            crumb="NETWORK",
             kind="warn" if incomplete or (providers and online < len(providers)) else "normal",
             host=host,
-            action=Control("↻ Refresh", "page", "network", discord.ButtonStyle.primary),
+            action=Control("Refresh", "page", "network"),
         )
         probe_lines = []
         for name in ("gateway", "dns"):
@@ -1775,17 +1614,15 @@ class Renderer:
                 continue
             label = "Internal gateway" if name == "gateway" else "DNS"
             if probe.get("configured") is False:
-                probe_lines.append(f"⚪ **{label}** · Not configured")
+                probe_lines.append(f"**{label}** — Not configured")
             elif probe.get("reachable"):
-                lat = (
-                    f" · `{probe['latency_ms']} ms`" if probe.get("latency_ms") is not None else ""
-                )
-                probe_lines.append(f"🟢 **{label}** · Reachable{lat}")
+                lat = f" · {probe['latency_ms']} ms" if probe.get("latency_ms") is not None else ""
+                probe_lines.append(f"**{label}** — Reachable{lat}")
             else:
-                probe_lines.append(f"🔴 **{label}** · Unreachable")
+                probe_lines.append(f"**{label}** — Unreachable")
         if incomplete:
             probe_lines.append(
-                "🟡 **Incomplete** · Missing: " + ", ".join(map(clean, summary.get("missing", [])))
+                "**Incomplete** — Missing: " + ", ".join(map(clean, summary.get("missing", [])))
             )
         if probe_lines:
             card.text("\n".join(probe_lines))
@@ -1800,7 +1637,7 @@ class Renderer:
             Control("Ping", "page", "ping"),
             Control("Services", "page", "services"),
         )
-        card.text(self.footer_line(TIPS["network"]))
+        card.text(self.footer_line())
         return Screen([card], page="network").fit()
 
     # --- Wake-on-LAN App Screen ---
@@ -1809,22 +1646,20 @@ class Renderer:
         items = list(favorites.items())
         card = self.card(
             "Wake-on-LAN",
-            subtitle=f"{len(items)} saved favourite{'s' if len(items) != 1 else ''}",
-            crumb="WAKE-ON-LAN",
+            subtitle=f"{len(items)} saved device{'s' if len(items) != 1 else ''}",
             kind="normal",
             action=Control("Custom wake", "wake_custom", None, discord.ButtonStyle.primary),
         )
         if not items:
             card.text(
-                "No saved devices yet. Click **Custom wake** to send a Wake-on-LAN packet by MAC address, "
-                "or run `/wake` with a label to save a favourite."
+                "No saved devices yet. Click **Custom wake** to send a Wake-on-LAN packet by MAC address."
             )
         else:
             for label, entry in items[:PAGE_SIZE]:
                 mac = clean(entry.get("mac", ""))
                 bcast = clean(entry.get("broadcast", "255.255.255.255"))
                 card.section(
-                    f"**{clean(label, 70)}**\n-# MAC `{mac}`  ·  Broadcast `{bcast}`",
+                    f"**{clean(label, 70)}**\n-# `{mac}` · {bcast}",
                     Control("Wake", "wake_send", label, discord.ButtonStyle.success),
                 )
             if len(items) > PAGE_SIZE:
@@ -1844,7 +1679,7 @@ class Renderer:
             Control("Home", "page", "panel"),
             Control("Network", "page", "network"),
         )
-        card.text(self.footer_line(TIPS["wake"]))
+        card.text(self.footer_line())
         return Screen([card], page="wake").fit()
 
     # --- Settings Hub & Sub-screens ---
@@ -1854,10 +1689,9 @@ class Renderer:
         if not category:
             card = self.card(
                 "Settings",
-                subtitle=f"Channel: `{state['releaseChannel']}`  ·  Auto-updates: `{state['autoUpdateMode']}`",
-                crumb="SETTINGS",
+                subtitle=f"{state['releaseChannel'].title()} channel · Auto-updates: {state['autoUpdateMode']}",
                 kind="normal",
-                action=Control("↻ Refresh", "page", "settings", discord.ButtonStyle.primary),
+                action=Control("Refresh", "page", "settings"),
             )
             card.section(
                 "**Access Control**\n-# Superusers, administrators and read-only guests",
@@ -1868,7 +1702,7 @@ class Renderer:
                 Control("Configure", "page", "settings/updates"),
             )
             card.section(
-                f"**Container Controls**\n-# Policy: {state.get('serviceControlMode', 'opt-out')} · Inline enable/disable toggles",
+                f"**Container Controls**\n-# Policy: {state.get('serviceControlMode', 'opt-out')}",
                 Control("Open", "page", "controls"),
             )
             card.section(
@@ -1881,16 +1715,15 @@ class Renderer:
                 Control("Audit Log", "page", "audit"),
                 Control("Help", "page", "help"),
             )
-            card.text(self.footer_line(TIPS["settings"]))
+            card.text(self.footer_line())
             return Screen([card], page="settings").fit()
 
         if category == "access":
             card = self.card(
                 "Access Control",
-                subtitle="Who can inspect and control this homelab",
-                crumb="SETTINGS › ACCESS",
+                subtitle="Users authorized to inspect and control this homelab",
                 kind="normal",
-                action=Control("↻ Refresh", "page", "settings/access", discord.ButtonStyle.primary),
+                action=Control("Refresh", "page", "settings/access"),
             )
             blocks = []
             for kind, label in (
@@ -1906,13 +1739,13 @@ class Renderer:
                 card.divider()
                 card.actions(
                     Control(
-                        "+ Administrator",
+                        "Add Admin",
                         "identity_add",
                         "adminUserIds",
                         discord.ButtonStyle.primary,
                     ),
-                    Control("+ Guest", "identity_add", "guestUserIds"),
-                    Control("+ Superuser", "identity_add", "superuserIds"),
+                    Control("Add Guest", "identity_add", "guestUserIds"),
+                    Control("Add Superuser", "identity_add", "superuserIds"),
                 )
                 options = [
                     (
@@ -1930,10 +1763,10 @@ class Renderer:
                     )
             card.divider()
             card.actions(
-                Control("◀ Settings", "page", "settings"),
+                Control("Back to Settings", "page", "settings"),
                 Control("Home", "page", "panel"),
             )
-            card.text(self.footer_line(TIPS["settings"]))
+            card.text(self.footer_line())
             return Screen([card], page="settings/access").fit()
 
         if category == "updates":
@@ -1942,26 +1775,23 @@ class Renderer:
             tz = self.cfg.get("TIME_ZONE", "UTC")
             card = self.card(
                 "Update Settings",
-                subtitle=f"**{channel.title()} channel**  ·  Checks at `{hour:02d}:00 {tz}`",
-                crumb="SETTINGS › UPDATES",
+                subtitle=f"{channel.title()} channel · Checks at {hour:02d}:00 {tz}",
                 kind="warn" if channel == "beta" else "normal",
-                action=Control(
-                    "↻ Refresh", "page", "settings/updates", discord.ButtonStyle.primary
-                ),
+                action=Control("Refresh", "page", "settings/updates"),
             )
             lines = [
-                f"**Current schedule**  `{state['autoUpdateMode']}`",
-                "**Modes**\n"
-                "• **Off** — install manually after confirmation\n"
-                "• **Daily hotfixes** — letter hotfixes for your current release\n"
-                "• **Daily checks** — stable releases and hotfixes daily\n"
-                "• **Weekly checks** — stable releases Sundays, hotfixes daily",
+                f"**Current schedule**  {state['autoUpdateMode']}",
+                "**Schedules**\n"
+                "- **Off** — install manually after confirmation\n"
+                "- **Daily hotfixes** — letter hotfixes for your current release\n"
+                "- **Daily checks** — stable releases and hotfixes daily\n"
+                "- **Weekly checks** — stable releases Sundays, hotfixes daily",
             ]
             if channel == "beta":
                 lines.append(
-                    "> **Beta live-patch route**\n"
-                    "> Beta receives stable and beta releases with required daily automatic updates. "
-                    "Choose Stable below to return to manual schedules."
+                    "**Beta channel**\n"
+                    "Receives stable and beta releases with daily automatic updates. "
+                    "Switch to Stable below to return to manual schedules."
                 )
             card.text("\n\n".join(lines))
             card.divider()
@@ -2002,22 +1832,19 @@ class Renderer:
                 )
             card.divider()
             card.actions(
-                Control("◀ Settings", "page", "settings"),
+                Control("Back to Settings", "page", "settings"),
                 Control("Updates", "page", "updates"),
                 Control("Home", "page", "panel"),
             )
-            card.text(self.footer_line(TIPS["settings"]))
+            card.text(self.footer_line())
             return Screen([card], page="settings/updates").fit()
 
         if category == "recovery":
             card = self.card(
                 "Recovery & Maintenance",
-                subtitle="Every action requires explicit confirmation before changing anything",
-                crumb="SETTINGS › RECOVERY",
+                subtitle="Every action requires explicit confirmation",
                 kind="warn",
-                action=Control(
-                    "↻ Refresh", "page", "settings/recovery", discord.ButtonStyle.primary
-                ),
+                action=Control("Refresh", "page", "settings/recovery"),
             )
             rows = [
                 (
@@ -2061,10 +1888,10 @@ class Renderer:
                 )
             card.divider()
             card.actions(
-                Control("◀ Settings", "page", "settings"),
+                Control("Back to Settings", "page", "settings"),
                 Control("Home", "page", "panel"),
             )
-            card.text(self.footer_line("Settings backups stay on the server"))
+            card.text(self.footer_line())
             return Screen([card], page="settings/recovery").fit()
 
         raise ValueError("That settings page is not available")
@@ -2073,70 +1900,63 @@ class Renderer:
 
     def help_screen(self):
         card = self.card(
-            "Command Guide",
-            subtitle="Use /panel to launch the app, or jump directly with slash commands",
-            crumb="HELP",
+            "Commands",
+            subtitle="Use /panel to open the home screen, or jump straight to a section",
             kind="normal",
         )
         card.text(
             "**Inspect**\n"
-            "`/panel` Home · `/status` Host · `/services` Containers\n"
-            "`/tasks` CPU & RAM · `/storage` Drives · `/media` Playback\n"
-            "`/minecraft` Servers · `/network` Connectivity\n\n"
+            "`/panel` Home · `/status` Host · `/services` Containers · `/tasks` Task Manager\n"
+            "`/storage` Storage · `/media` Media · `/minecraft` Minecraft · `/network` Network\n\n"
             "**Maintain**\n"
-            "`/updates` Releases, host updates & rollback\n"
-            "`/controls` Inline container control toggles\n"
-            "`/settings` Access, automatic updates & recovery\n\n"
+            "`/updates` Releases & host updates · `/controls` Container policy · `/settings` Settings\n\n"
             "**Tools**\n"
-            "`/wake` Wake-on-LAN · `/health` Summary · `/report` Full report\n"
-            "`/audit` Recent actions · `/ping` Latency"
+            "`/wake` Wake-on-LAN · `/health` Health · `/report` Report · `/audit` Audit · `/ping` Ping"
         )
         card.divider()
         card.actions(
-            Control("Home", "page", "panel", discord.ButtonStyle.primary),
+            Control("Home", "page", "panel"),
             Control("Status", "page", "status"),
             Control("Services", "page", "services"),
             Control("Updates", "page", "updates"),
         )
-        card.text(self.footer_line(TIPS["help"]))
+        card.text(self.footer_line())
         return Screen([card], page="help").fit()
 
     def ping_screen(self, gateway_ms, controller_ms, timing=None):
         card = self.card(
-            "Response Time",
-            subtitle="Live Discord gateway and controller round-trip timing",
-            crumb="PING",
+            "Ping",
+            subtitle="Live Discord gateway and controller latency",
             kind="ok",
-            action=Control("↻ Measure again", "page", "ping", discord.ButtonStyle.primary),
+            action=Control("Measure again", "page", "ping"),
         )
         lines = [
-            f"{A_MUTED}{'Discord':<14}{A_RST}{A_BOLD}{gateway_ms}{A_RST}",
-            f"{A_MUTED}{'Controller':<14}{A_RST}{A_BGREEN}{controller_ms:.0f} ms{A_RST}",
+            f"**Discord gateway**  {gateway_ms}",
+            f"**Controller**  {controller_ms:.0f} ms",
         ]
         if timing:
             gw = (timing.get("gateway") or {}).get("latency_ms", "Not reported")
-            lines.append(f"{A_MUTED}{'Gateway':<14}{A_RST}{A_BBLUE}{gw} ms{A_RST}")
-        card.text(ansi_block(lines))
+            lines.append(f"**Host gateway**  {gw} ms")
+        card.text("\n".join(lines))
         card.divider()
         card.actions(
             Control("Home", "page", "panel"),
             Control("Network", "page", "network"),
             Control("Status", "page", "status"),
         )
-        card.text(self.footer_line(TIPS["ping"]))
+        card.text(self.footer_line())
         return Screen([card], page="ping").fit()
 
     def audit_screen(self, events):
         card = self.card(
             "Audit Log",
-            subtitle=f"Showing latest {min(15, len(events))} of {len(events)} recorded actions",
-            crumb="AUDIT",
+            subtitle=f"Showing latest {min(15, len(events))} of {len(events)} actions",
             kind="normal",
-            action=Control("↻ Refresh", "page", "audit", discord.ButtonStyle.primary),
+            action=Control("Refresh", "page", "audit"),
         )
         if events:
             text = "\n".join(
-                f"• **{clean(e.get('actor_name'))}** · `{clean(e.get('action'))}` {clean(e.get('service'))} · {clean(e.get('result'))}"
+                f"- **{clean(e.get('actor_name'))}** · {clean(e.get('action'))} {clean(e.get('service'))} · {clean(e.get('result'))}"
                 for e in events[-15:][::-1]
             )
             card.text(text)
@@ -2148,26 +1968,25 @@ class Renderer:
             Control("Services", "page", "services"),
             Control("Updates", "page", "updates"),
         )
-        card.text(self.footer_line(TIPS["audit"]))
+        card.text(self.footer_line())
         return Screen([card], page="audit").fit()
 
     def logs_screen(self, key, logs):
         card = self.card(
-            f"Recent Logs · {clean(key, 50)}",
-            subtitle="Tail of the last 35 lines (sensitive values redacted)",
-            crumb="SERVICES › LOGS",
+            f"Logs · {clean(key, 50)}",
+            subtitle="Last 35 lines (sensitive values redacted)",
             kind="muted",
-            action=Control("↻ Refresh logs", "logs", key, discord.ButtonStyle.primary),
+            action=Control("Refresh", "logs", key),
         )
         content = safe_error("\n".join(logs))[:3200] or "No recent log output returned."
         card.text(f"```text\n{content}\n```")
         card.divider()
         card.actions(
-            Control("◀ Container", "service_detail", key),
+            Control("Back to Container", "service_detail", key),
             Control("Services", "page", "services"),
             Control("Home", "page", "panel"),
         )
-        card.text(self.footer_line("Logs are read-only and redacted"))
+        card.text(self.footer_line())
         return Screen([card], page="services").fit()
 
     # --- External Channel Webhook Weekly Summary (Classic Embed for webhook compatibility) ---
@@ -2175,23 +1994,23 @@ class Renderer:
     def host_fields(self, embed, data, compact=False):
         mem = data.get("memory") or {}
         mem_pct = 100 * mem.get("used", 0) / mem["total"] if mem.get("total") else None
-        system = f"**CPU** `{bar(data.get('cpu_percent'))}`\n**Memory** `{bar(mem_pct)}`\n{size(mem.get('used'))} / {size(mem.get('total'))}"
+        system = f"**CPU** {pct_int(data.get('cpu_percent'))}\n**Memory** {pct_int(mem_pct)} ({size(mem.get('used'))} / {size(mem.get('total'))})"
         temp = finite(data.get("temperature_c"))
         if temp is not None:
-            system += f"\n**Temperature** `{temp:.0f}°C`"
+            system += f"\n**Temperature** {temp:.0f}°C"
         field(embed, "System", system, True)
         containers = data.get("containers") or {}
         field(
             embed,
             "Runtime",
-            f"**Uptime** `{duration(data.get('uptime_seconds'))}`\n**Containers** `{containers.get('running', '?')}/{containers.get('total', '?')}` running",
+            f"**Uptime** {duration(data.get('uptime_seconds'))}\n**Containers** {containers.get('running', '?')} / {containers.get('total', '?')} running",
             True,
         )
         disks = [
-            f"**{clean(d.get('label'))}**\n`{bar(d.get('percent'))}`\n{size(d.get('used'))} / {size(d.get('total'))}"
+            f"**{clean(d.get('label'))}** {pct_int(d.get('percent'))} ({size(d.get('used'))} / {size(d.get('total'))})"
             for d in data.get("storage", [])
         ]
-        field(embed, "Storage", "\n\n".join(disks), compact)
+        field(embed, "Storage", "\n".join(disks), compact)
         if not compact:
             field(embed, "Host OS", os_name(data), True)
             info = data.get("container_os") or {}
@@ -2209,21 +2028,13 @@ class Renderer:
         name = self.server_label(data)
         e = self.embed(
             name + " Weekly Health",
-            "🟡 **Attention needed**\n" + "\n".join(f"• {i}" for i in issues[:3])
+            "**Attention needed**\n" + "\n".join(f"- {i}" for i in issues[:3])
             if issues
-            else "🟢 **All monitored systems healthy**",
+            else "All monitored systems healthy.",
             kind="warn" if issues else "ok",
-            tip="Weekly health summary · Sundays at 20:00 " + self.cfg.get("TIME_ZONE", "UTC"),
+            tip="Weekly homelab summary",
         )
-        self.host_fields(e, data, True)
-        field(
-            e,
-            "Drive health",
-            "\n".join(
-                f"{'🔴' if d.get('critical') else '🟡' if d.get('warning') else '🟢'} **{clean(d.get('model'))}** · {clean(d.get('state'))}"
-                + (f" · `{d['temperature_c']}°C`" if d.get("temperature_c") is not None else "")
-                for d in data.get("drives", [])
-            ),
-        )
-        field(e, "Updates", self.software(updates, host))
+        self.host_fields(e, data)
+        if updates or host:
+            field(e, "Updates", self.software(updates, host))
         return e

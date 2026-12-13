@@ -76,22 +76,22 @@ class Recovery:
             else "Bot maintenance"
         )
         if complete:
-            text = "🟢 **Complete**\n" + (
+            text = "**Complete**\n" + (
                 "The host returned after restart."
                 if kind == "host"
                 else "Both control services passed the host bridge's health checks."
             )
         elif failed:
-            text = "🔴 **Action needs attention**\n" + str(
+            text = "**Action needs attention**\n" + str(
                 status.get("detail") or "Open Updates for the current job status."
             )
         elif phase in {"restarting", "verifying_runtime", "rebooting"}:
-            text = "◓ **Restarting**\nThis may take a few minutes. This card will update automatically after the replacement services return."
+            text = "**Restarting**\nThis may take a moment. This message updates automatically when the replacement services return."
         else:
-            text = "◓ **" + phase.replace("_", " ").title() + "**\nWaiting for the host bridge."
+            text = "**" + phase.replace("_", " ").title() + "**\nWaiting for the host bridge."
         version = status.get("current") or status.get("requested_version")
         if version:
-            text += "\nVersion · **`" + str(version)[:40] + "`**"
+            text += "\nVersion " + str(version)[:40]
         return title, text, complete, failed
 
     def panel(self, kind, action, status):
@@ -100,23 +100,23 @@ class Recovery:
         card = Card(
             accent=COLORS["bad"] if failed else COLORS["ok"] if complete else COLORS["live"]
         )
-        card.text(ui.header_text(title, crumb="MAINTENANCE"))
+        card.text(ui.header_text(title, subtitle="Maintenance"))
         card.divider()
         card.text(text)
         events = status.get("events") or []
         if events:
             card.divider()
             lines = [
-                f"• {safe_error(e.get('message') or e.get('detail') or str(e))}"
+                f"- {safe_error(e.get('message') or e.get('detail') or str(e))}"
                 if isinstance(e, dict)
-                else f"• {safe_error(e)}"
+                else f"- {safe_error(e)}"
                 for e in events[-4:]
             ]
             card.text("**Recent activity**\n" + "\n".join(lines))
         if complete or failed:
             card.divider()
             card.actions(
-                Control("◀ Updates", "page", "updates", custom_id="nav:updates"),
+                Control("Updates", "page", "updates", custom_id="nav:updates"),
                 Control("Home", "page", "panel", custom_id="nav:panel"),
             )
         card.text(ui.footer_line("Open Updates for the current job status"))

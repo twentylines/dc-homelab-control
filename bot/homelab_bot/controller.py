@@ -400,12 +400,12 @@ class Controller:
                 await self.wake.send(match["mac"], match.get("broadcast"))
                 screen = self.ui.message_screen(
                     "Wake signal sent",
-                    f"🟢 Magic packet sent to **{clean(value)}** (`{clean(match['mac'])}`).\n"
+                    f"Magic packet sent to **{clean(value)}** (`{clean(match['mac'])}`).\n"
                     "The device may take a moment to power on.",
                     kind="ok",
-                    crumb="WAKE-ON-LAN",
+                    crumb="Wake-on-LAN",
                     nav=[
-                        Control("◀ Wake-on-LAN", "page", "wake"),
+                        Control("Back to Wake", "page", "wake"),
                         Control("Home", "page", "panel"),
                     ],
                     page="wake",
@@ -693,10 +693,10 @@ class Controller:
                     "Application Update Result",
                     "\n".join(lines) or "Update completed.",
                     kind="ok",
-                    crumb="UPDATES › RUNTIPI",
-                    tip="Runtipi updates verified by Docker and app probes",
+                    crumb="Runtipi updates",
+                    tip="Verified by Docker and app probes",
                     nav=[
-                        Control("◀ Updates", "page", "updates"),
+                        Control("Back to Updates", "page", "updates"),
                         Control("Home", "page", "panel"),
                     ],
                     page="updates",
@@ -708,12 +708,16 @@ class Controller:
             dest = "minecraft" if kind == "minecraft" else "services"
             screen = self.ui.message_screen(
                 "Request accepted",
-                f"🟢 The panel accepted **{clean(action['action'])}**.\n"
+                f"Accepted **{clean(action['action'])}**.\n"
                 "Open the section below to verify its resulting state.",
                 kind="ok",
-                crumb=dest.upper(),
+                crumb=dest.title(),
                 nav=[
-                    Control("◀ Minecraft" if dest == "minecraft" else "◀ Services", "page", dest),
+                    Control(
+                        "Back to Minecraft" if dest == "minecraft" else "Back to Services",
+                        "page",
+                        dest,
+                    ),
                     Control("Home", "page", "panel"),
                 ],
                 page=dest,
@@ -778,12 +782,12 @@ class Controller:
                     self.wake.save(label, text, broadcast)
                 screen = self.ui.message_screen(
                     "Wake signal sent",
-                    f"🟢 Magic packet sent to **{clean(label or text)}**.\n"
+                    f"Magic packet sent to **{clean(label or text)}**.\n"
                     "The device may take a moment to power on.",
                     kind="ok",
-                    crumb="WAKE-ON-LAN",
+                    crumb="Wake-on-LAN",
                     nav=[
-                        Control("◀ Wake-on-LAN", "page", "wake"),
+                        Control("Back to Wake", "page", "wake"),
                         Control("Home", "page", "panel"),
                     ],
                     page="wake",
@@ -793,11 +797,11 @@ class Controller:
                 await self.minecraft.command(value, text)
                 screen = self.ui.message_screen(
                     "Command sent",
-                    "🟢 The Minecraft panel accepted the console command.",
+                    "The Minecraft panel accepted the console command.",
                     kind="ok",
-                    crumb="MINECRAFT › CONSOLE",
+                    crumb="Minecraft console",
                     nav=[
-                        Control("◀ Server", "mc_detail", value),
+                        Control("Back to Server", "mc_detail", value),
                         Control("Minecraft", "page", "minecraft"),
                         Control("Home", "page", "panel"),
                     ],

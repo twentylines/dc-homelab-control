@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+1. Remove all ` ```ansi ` terminal code blocks, ASCII progress bars, emoji clutter, and stacked double containers from the Discord Components V2 UI.
+2. Redesign Home and all sub-screens into a single clean, calm card using native Discord typography (`##` headings, `-#` subtle captions, bold key-value metrics) with two balanced action rows and a direct `Web App` link button.
+
 ## 0.7.0
 
 1. Add a real, fully interactive flat-dark Web App & Discord Activity SPA (`homelab_bot/webapp.py` + `homelab_bot/web/index.html`) served from the bot's HTTP server with Inter + JetBrains Mono typography, clickable SVG CPU/Memory gauges, container controls & inline toggles, slide-over logs drawer, live 3s sortable Task Manager, SMART drive & mount storage views, Media, Network, Minecraft, Updates/OTA, Wake-on-LAN, Audit Log, and Settings.

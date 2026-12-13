@@ -15,9 +15,9 @@ Visual direction is inspired by Linear, Vercel, and Raycast:
 
 ## Discord Components V2 Principles
 
-- **Crisp native telemetry**: Live CPU, memory, container, storage, and task meters render in native Discord `` ```ansi `` blocks at full readable font size, never compressed image attachments.
-- **Inline interaction inside cards**: Every list screen (Home modules, Services, Container Controls toggles, Task Manager, Minecraft servers, Updates, Rollback options, Wake-on-LAN favourites, Settings hub, and Recovery) pairs live rows with inline clickable `Section` buttons.
-- **One-click Web App handoff**: When `DASHBOARD_URL` is configured, Home includes a native link button (`Open Web Dashboard`) opening the full interactive SPA directly.
+- **Clean native typography**: Single-card screens use Discord's native font hierarchy (`##` title, `-#` subtle metadata, bold key-value metrics) with zero ` ```ansi ` terminal boxes, zero ASCII progress bars, zero backtick-pill clutter, and zero compressed PNG images.
+- **Inline interaction inside cards**: List screens (Services, Container Controls, Task Manager, Minecraft servers, Updates, Rollback options, Wake-on-LAN favourites, Settings hub, and Recovery) pair rows with inline clickable `Section` buttons.
+- **One-click Web App handoff**: When `DASHBOARD_URL` is configured, Home includes a native `Web App` link button opening the full interactive SPA directly.
 - **Strict Discord budget enforcement**: `Screen.fit()` guarantees every view stays within Discord's 40-component and 4,000-character Components V2 limits, with 6-item inline pagination and quick-jump selectors.
 - **Zero-flicker refresh**: In-flight refreshes retain the previous `Screen` and update only the subtle footer caption (`-# ◓ Refreshing …`).
 - **Webhook compatibility**: External channel webhooks (Sunday weekly health report) remain classic embeds so arbitrary user-created webhooks work reliably.
