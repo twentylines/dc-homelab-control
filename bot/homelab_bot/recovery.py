@@ -200,7 +200,7 @@ class Recovery:
                         status = await self.controller.agent.get("system-updates", True)
                     else:
                         snapshot = await self.controller.agent.get(
-                            "updates", True, self.controller.settings.read()["releaseChannel"]
+                            "updates", False, self.controller.settings.read()["releaseChannel"]
                         )
                         status = snapshot.get("bot") or {}
                     # A missing job ID must never turn an unrelated old completion into success.

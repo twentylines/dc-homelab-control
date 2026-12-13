@@ -2,36 +2,44 @@ from __future__ import annotations
 
 import io
 import math
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
-# Supersampling factor for razor-sharp antialiased curves, arcs, and rounded borders.
+# 2x supersampling for crisp antialiased arcs, rounded corners, and typography.
 S = 2
 
-BG_TOP = (14, 17, 26)
-BG_BOT = (9, 11, 18)
-CARD_BG = (20, 25, 38)
-CARD_ALT = (26, 32, 48)
-BORDER = (38, 46, 68)
-HIGHLIGHT = (58, 70, 102)
-TRACK = (32, 40, 59)
+# Flat architectural dark palette (Linear / Vercel / Raycast inspired — zero gradients, zero glow).
+BG = (17, 18, 21)  # #111215 matte canvas (blends naturally with Discord dark)
+SURFACE = (24, 25, 30)  # #18191E primary card tile
+SURFACE_ALT = (30, 32, 39)  # #1E2027 subtle badge / pill fill
+BORDER = (39, 42, 50)  # #272A32 uniform hairline border
+BORDER_SUB = (33, 36, 43)  # #21242B inner row divider
+TRACK = (38, 41, 49)  # #262931 gauge & progress track
 
-TEXT_PRIMARY = (244, 247, 255)
-TEXT_SECONDARY = (152, 166, 198)
-TEXT_MUTED = (102, 118, 150)
+TEXT_PRIMARY = (244, 244, 245)  # #F4F4F5
+TEXT_SECONDARY = (161, 161, 170)  # #A1A1AA
+TEXT_MUTED = (113, 113, 122)  # #71717A
 
-INDIGO = (99, 102, 241)
-CYAN = (14, 165, 233)
-EMERALD = (34, 197, 94)
-AMBER = (245, 158, 11)
-CRIMSON = (239, 68, 68)
-VIOLET = (168, 85, 247)
-SLATE = (148, 163, 184)
+# Restrained single-tone semantic accents (used only where meaningful).
+GREEN = (34, 197, 94)  # #22C55E healthy / running
+AMBER = (234, 179, 8)  # #EAB308 warning / attention
+RED = (239, 68, 68)  # #EF4444 critical / offline
+BLUE = (59, 130, 246)  # #3B82F6 primary telemetry
+ZINC = (212, 212, 216)  # #D4D4D8 neutral metric fill
+SLATE = (113, 113, 122)  # #71717A idle / muted
 
-_FONT_DIRS = (
+# Compatibility exports referenced by ui.py.
+INDIGO = BLUE
+CYAN = BLUE
+EMERALD = GREEN
+CRIMSON = RED
+VIOLET = ZINC
+
+_DEFAULT_FONT_DIRS = (
     Path("/usr/share/fonts/inter"),
     Path("/usr/share/fonts/jetbrains-mono"),
     Path("/usr/share/fonts/adwaita-sans-fonts"),
@@ -45,40 +53,76 @@ _FONT_DIRS = (
     Path("/usr/share/fonts"),
 )
 
-_SANS_REGULAR = (
-    "Inter-Regular.ttf",
-    "Inter-Regular.otf",
-    "InterVariable.ttf",
-    "AdwaitaSans-Regular.ttf",
-    "OpenSans-Regular.ttf",
-    "LiberationSans-Regular.ttf",
-    "DejaVuSans.ttf",
-)
-_SANS_BOLD = (
-    "Inter-Bold.ttf",
-    "Inter-SemiBold.ttf",
-    "Inter-Bold.otf",
-    "Inter-SemiBold.otf",
-    "OpenSans-Bold.ttf",
-    "LiberationSans-Bold.ttf",
-    "DejaVuSans-Bold.ttf",
-)
-_MONO_REGULAR = (
-    "JetBrainsMono-Regular.ttf",
-    "JetBrainsMono-Medium.ttf",
-    "AdwaitaMono-Regular.ttf",
-    "Hack-Regular.ttf",
-    "LiberationMono-Regular.ttf",
-    "DejaVuSansMono.ttf",
-)
-_MONO_BOLD = (
-    "JetBrainsMono-Bold.ttf",
-    "JetBrainsMono-SemiBold.ttf",
-    "AdwaitaMono-Bold.ttf",
-    "Hack-Bold.ttf",
-    "LiberationMono-Bold.ttf",
-    "DejaVuSansMono-Bold.ttf",
-)
+_SANS_FILES = {
+    "regular": (
+        "InterVariable.ttf",
+        "Inter-Regular.ttf",
+        "Inter-Regular.otf",
+        "AdwaitaSans-Regular.ttf",
+        "OpenSans-Regular.ttf",
+        "LiberationSans-Regular.ttf",
+        "DejaVuSans.ttf",
+    ),
+    "medium": (
+        "InterVariable.ttf",
+        "Inter-Medium.ttf",
+        "Inter-Medium.otf",
+        "OpenSans-Medium.ttf",
+        "AdwaitaSans-Regular.ttf",
+        "LiberationSans-Regular.ttf",
+    ),
+    "semibold": (
+        "InterVariable.ttf",
+        "Inter-SemiBold.ttf",
+        "Inter-SemiBold.otf",
+        "Inter-Bold.ttf",
+        "OpenSans-SemiBold.ttf",
+        "LiberationSans-Bold.ttf",
+        "DejaVuSans-Bold.ttf",
+    ),
+    "bold": (
+        "InterVariable.ttf",
+        "Inter-Bold.ttf",
+        "Inter-Bold.otf",
+        "OpenSans-Bold.ttf",
+        "LiberationSans-Bold.ttf",
+        "DejaVuSans-Bold.ttf",
+    ),
+}
+
+_MONO_FILES = {
+    "regular": (
+        "JetBrainsMono-Regular.ttf",
+        "JetBrainsMono-Medium.ttf",
+        "AdwaitaMono-Regular.ttf",
+        "Hack-Regular.ttf",
+        "LiberationMono-Regular.ttf",
+        "DejaVuSansMono.ttf",
+    ),
+    "medium": (
+        "JetBrainsMono-Medium.ttf",
+        "JetBrainsMono-Regular.ttf",
+        "AdwaitaMono-Regular.ttf",
+        "Hack-Regular.ttf",
+    ),
+    "semibold": (
+        "JetBrainsMono-SemiBold.ttf",
+        "JetBrainsMono-Bold.ttf",
+        "AdwaitaMono-Bold.ttf",
+        "Hack-Bold.ttf",
+        "LiberationMono-Bold.ttf",
+    ),
+    "bold": (
+        "JetBrainsMono-Bold.ttf",
+        "JetBrainsMono-SemiBold.ttf",
+        "AdwaitaMono-Bold.ttf",
+        "Hack-Bold.ttf",
+        "LiberationMono-Bold.ttf",
+        "DejaVuSansMono-Bold.ttf",
+    ),
+}
+
+_WEIGHT_AXES = {"regular": 400, "medium": 500, "semibold": 600, "bold": 700}
 
 
 def _clean(value, limit=120):
@@ -132,25 +176,27 @@ def _os_name(data):
     return _clean(info.get("pretty_name") or info.get("name") or info.get("id") or "Host OS")
 
 
-def _usage_color(pct_val):
+def _usage_color(pct_val, *, normal=ZINC):
     if pct_val is None:
         return SLATE
     if pct_val >= 90:
-        return CRIMSON
-    if pct_val >= 75:
+        return RED
+    if pct_val >= 80:
         return AMBER
-    if pct_val >= 50:
-        return CYAN
-    return EMERALD
+    return normal
+
+
+def _font_dirs() -> tuple[Path, ...]:
+    extra = os.getenv("HOMELAB_CONTROL_FONT_DIR", "").strip()
+    if extra:
+        return (Path(extra), *_DEFAULT_FONT_DIRS)
+    return _DEFAULT_FONT_DIRS
 
 
 @lru_cache(maxsize=16)
-def _find_font_path(bold: bool, mono: bool) -> str | None:
-    if mono:
-        candidates = _MONO_BOLD if bold else _MONO_REGULAR
-    else:
-        candidates = _SANS_BOLD if bold else _SANS_REGULAR
-    for directory in _FONT_DIRS:
+def _find_font_path(weight: str, mono: bool) -> str | None:
+    candidates = (_MONO_FILES if mono else _SANS_FILES).get(weight, _SANS_FILES["regular"])
+    for directory in _font_dirs():
         if not directory.is_dir():
             continue
         for name in candidates:
@@ -164,19 +210,23 @@ def _find_font_path(bold: bool, mono: bool) -> str | None:
     return None
 
 
-@lru_cache(maxsize=64)
-def _font(size: int, *, bold: bool = False, mono: bool = False) -> ImageFont.FreeTypeFont:
-    path = _find_font_path(bold, mono)
+@lru_cache(maxsize=96)
+def _font(size: int, *, weight: str = "regular", mono: bool = False) -> ImageFont.FreeTypeFont:
+    path = _find_font_path(weight, mono)
     px = max(8, int(size * S))
     if path:
         try:
             font = ImageFont.truetype(path, px)
-            # Handle variable fonts cleanly when weight axis is supported.
-            if bold and "Variable" in path:
+            if "Variable" in path:
+                w = _WEIGHT_AXES.get(weight, 400)
+                opsz = max(14, min(32, size))
                 try:
-                    font.set_variation_by_axes([700])
+                    font.set_variation_by_axes([opsz, w])
                 except (OSError, ValueError):
-                    pass
+                    try:
+                        font.set_variation_by_name(weight.title())
+                    except (OSError, ValueError):
+                        pass
             return font
         except OSError:
             pass
@@ -208,135 +258,83 @@ def _fit_text(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> str:
     return (text[:lo].rstrip() + ell) if lo > 0 else ell
 
 
-def _rgba(rgb: tuple[int, int, int], alpha: int) -> tuple[int, int, int, int]:
-    return (rgb[0], rgb[1], rgb[2], max(0, min(255, alpha)))
-
-
-def _make_canvas(width: int, height: int, accent: tuple[int, int, int] = INDIGO) -> Image.Image:
+def _make_canvas(width: int, height: int) -> Image.Image:
     W, H = width * S, height * S
-    img = Image.new("RGBA", (W, H), (*BG_TOP, 255))
+    img = Image.new("RGB", (W, H), BG)
     draw = ImageDraw.Draw(img)
-
-    # Smooth vertical obsidian background gradient.
-    for y in range(0, H, 2):
-        t = y / max(1, H - 1)
-        r = int(BG_TOP[0] + (BG_BOT[0] - BG_TOP[0]) * t)
-        g = int(BG_TOP[1] + (BG_BOT[1] - BG_TOP[1]) * t)
-        b = int(BG_TOP[2] + (BG_BOT[2] - BG_TOP[2]) * t)
-        draw.line([(0, y), (W, y)], fill=(r, g, b, 255), width=2)
-
-    # Subtle ambient radial glow in top corners.
-    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    gdraw = ImageDraw.Draw(glow)
-    gdraw.ellipse([-W * 0.12, -H * 0.55, W * 0.42, H * 0.65], fill=_rgba(accent, 36))
-    gdraw.ellipse([W * 0.65, -H * 0.45, W * 1.15, H * 0.55], fill=_rgba(INDIGO, 24))
-    glow = glow.filter(ImageFilter.GaussianBlur(radius=70 * S))
-    img = Image.alpha_composite(img, glow)
-
-    # Very subtle dot-grid texture for depth.
-    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    odraw = ImageDraw.Draw(overlay)
-    step = 28 * S
-    for gx in range(step, W, step):
-        for gy in range(step, H, step):
-            odraw.rectangle([gx, gy, gx + S, gy + S], fill=(255, 255, 255, 9))
-    img = Image.alpha_composite(img, overlay)
-
-    # Top accent hairline bar + subtle outer frame.
-    fdraw = ImageDraw.Draw(img)
-    fdraw.rounded_rectangle(
-        [S, S, W - S - 1, H - S - 1],
-        radius=20 * S,
-        outline=_rgba(BORDER, 220),
-        width=S,
-    )
-    fdraw.rounded_rectangle(
-        [24 * S, S, W - 24 * S, 3 * S],
-        radius=2 * S,
-        fill=_rgba(accent, 190),
+    draw.rounded_rectangle(
+        [S, S, W - S - 1, H - S - 1], radius=16 * S, fill=BG, outline=BORDER, width=S
     )
     return img
 
 
-def _draw_panel(
+def _draw_card(
     img: Image.Image,
     x: int,
     y: int,
     w: int,
     h: int,
     *,
-    radius: int = 16,
-    fill=CARD_BG,
+    radius: int = 12,
+    fill=SURFACE,
     border=BORDER,
-    accent_top: tuple[int, int, int] | None = None,
 ):
-    draw = ImageDraw.Draw(img, "RGBA")
-    x0, y0, x1, y1 = x * S, y * S, (x + w) * S, (y + h) * S
-    r = radius * S
+    draw = ImageDraw.Draw(img)
     draw.rounded_rectangle(
-        [x0, y0, x1, y1], radius=r, fill=(*fill, 245), outline=(*border, 255), width=S
+        [x * S, y * S, (x + w) * S, (y + h) * S],
+        radius=radius * S,
+        fill=fill,
+        outline=border,
+        width=S,
     )
-    # Crisp specular hairline on top edge.
-    top_col = _rgba(accent_top, 140) if accent_top else _rgba(HIGHLIGHT, 110)
-    draw.line([(x0 + r, y0 + S), (x1 - r, y0 + S)], fill=top_col, width=S)
 
 
-def _blend(
-    base: tuple[int, int, int], tint: tuple[int, int, int], alpha: float
-) -> tuple[int, int, int, int]:
-    r = int(base[0] * (1 - alpha) + tint[0] * alpha)
-    g = int(base[1] * (1 - alpha) + tint[1] * alpha)
-    b = int(base[2] * (1 - alpha) + tint[2] * alpha)
-    return (r, g, b, 255)
+def _draw_dot(img: Image.Image, cx: int, cy: int, color: tuple[int, int, int], radius: int = 4):
+    draw = ImageDraw.Draw(img)
+    r = radius * S
+    draw.ellipse([cx * S - r, cy * S - r, cx * S + r, cy * S + r], fill=color)
 
 
-def _draw_pill(
+def _draw_badge(
     img: Image.Image,
     x: int,
     y: int,
     text: str,
-    color: tuple[int, int, int],
     *,
-    dot: bool = True,
+    dot_color: tuple[int, int, int] | None = None,
+    text_color: tuple[int, int, int] = TEXT_PRIMARY,
     font_size: int = 12,
     mono: bool = False,
     align_right: bool = False,
 ) -> int:
-    """Draw a sleek translucent glass status pill and return its logical width in pixels."""
+    """Draw a quiet, tactile dark badge with an optional crisp status dot."""
     draw = ImageDraw.Draw(img)
-    fnt = _font(font_size, bold=True, mono=mono)
+    fnt = _font(font_size, weight="medium", mono=mono)
     tw, th = _text_size(draw, text, fnt)
-    pad_x = 12 * S
+    pad_x = 11 * S
     pad_y = 6 * S
-    dot_space = (15 * S) if dot else 0
-    pw = tw + pad_x * 2 + dot_space
+    dot_w = (13 * S) if dot_color is not None else 0
+    pw = tw + pad_x * 2 + dot_w
     ph = th + pad_y * 2
     x0 = (x * S - pw) if align_right else (x * S)
     y0 = y * S
-    fill_col = _blend(CARD_BG, color, 0.16)
-    border_col = _blend(CARD_BG, color, 0.50)
-    text_col = _blend((255, 255, 255), color, 0.28)
     draw.rounded_rectangle(
         [x0, y0, x0 + pw, y0 + ph],
-        radius=ph // 2,
-        fill=fill_col,
-        outline=border_col,
+        radius=8 * S,
+        fill=SURFACE_ALT,
+        outline=BORDER,
         width=S,
     )
     tx = x0 + pad_x
-    if dot:
-        dr = 4 * S
+    if dot_color is not None:
+        dr = 3.5 * S
         dcx = x0 + pad_x + dr
-        dcy = y0 + ph // 2
-        draw.ellipse(
-            [dcx - dr * 1.9, dcy - dr * 1.9, dcx + dr * 1.9, dcy + dr * 1.9],
-            fill=_blend(fill_col[:3], color, 0.38),
-        )
-        draw.ellipse([dcx - dr, dcy - dr, dcx + dr, dcy + dr], fill=(*color, 255))
-        tx += dot_space
+        dcy = y0 + ph / 2
+        draw.ellipse([dcx - dr, dcy - dr, dcx + dr, dcy + dr], fill=dot_color)
+        tx += dot_w
     bbox = draw.textbbox((0, 0), text, font=fnt)
     ty = y0 + (ph - (bbox[3] - bbox[1])) // 2 - bbox[1]
-    draw.text((tx, ty), text, font=fnt, fill=text_col)
+    draw.text((tx, ty), text, font=fnt, fill=text_color)
     return int(round(pw / S))
 
 
@@ -353,118 +351,87 @@ def _draw_arc_gauge(
     sub_text: str = "",
     footer_text: str = "",
 ):
-    """Draw a smooth 270-degree antialiased ring gauge with rounded end-caps."""
+    """Draw a crisp, flat 270-degree ring gauge with rounded end-caps and zero glow."""
     draw = ImageDraw.Draw(img)
     CX, CY, R, T = cx * S, cy * S, radius * S, thickness * S
     box = [CX - R, CY - R, CX + R, CY + R]
     start_deg = 135
     sweep_deg = 270
 
-    # Background track arc + rounded caps.
-    draw.arc(box, start=start_deg, end=start_deg + sweep_deg, fill=(*TRACK, 255), width=T)
+    draw.arc(box, start=start_deg, end=start_deg + sweep_deg, fill=TRACK, width=T)
     mid_r = R - T / 2
     cap_r = T / 2
     for deg in (start_deg, start_deg + sweep_deg):
         rad = math.radians(deg)
         px = CX + mid_r * math.cos(rad)
         py = CY + mid_r * math.sin(rad)
-        draw.ellipse([px - cap_r, py - cap_r, px + cap_r, py + cap_r], fill=(*TRACK, 255))
+        draw.ellipse([px - cap_r, py - cap_r, px + cap_r, py + cap_r], fill=TRACK)
 
     val = max(0.0, min(100.0, pct_val)) if pct_val is not None else 0.0
     active_sweep = sweep_deg * (val / 100.0)
     if active_sweep > 0.5:
-        # Subtle glow under the active arc.
-        glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        gdraw = ImageDraw.Draw(glow)
-        gdraw.arc(
-            box,
-            start=start_deg,
-            end=start_deg + active_sweep,
-            fill=_rgba(color, 95),
-            width=T + 6 * S,
-        )
-        glow = glow.filter(ImageFilter.GaussianBlur(radius=6 * S))
-        img.alpha_composite(glow)
-
-        draw = ImageDraw.Draw(img)
-        draw.arc(box, start=start_deg, end=start_deg + active_sweep, fill=(*color, 255), width=T)
+        draw.arc(box, start=start_deg, end=start_deg + active_sweep, fill=color, width=T)
         for deg in (start_deg, start_deg + active_sweep):
             rad = math.radians(deg)
             px = CX + mid_r * math.cos(rad)
             py = CY + mid_r * math.sin(rad)
-            draw.ellipse([px - cap_r, py - cap_r, px + cap_r, py + cap_r], fill=(*color, 255))
+            draw.ellipse([px - cap_r, py - cap_r, px + cap_r, py + cap_r], fill=color)
 
-    # Center headline figure.
     main_label = (
         center_text
         if center_text is not None
         else (f"{val:.0f}%" if pct_val is not None else "N/A")
     )
-    f_main = _font(26 if len(main_label) <= 4 else 19, bold=True, mono=True)
+    f_main = _font(28 if len(main_label) <= 4 else 18, weight="semibold", mono=False)
     bbox = draw.textbbox((0, 0), main_label, font=f_main)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    y_shift = -8 * S if sub_text else 0
+    y_shift = -7 * S if sub_text else 0
     draw.text(
         (CX - tw // 2 - bbox[0], CY - th // 2 - bbox[1] + y_shift),
         main_label,
         font=f_main,
-        fill=(*TEXT_PRIMARY, 255),
+        fill=TEXT_PRIMARY,
     )
 
     if sub_text:
-        f_sub = _font(11, bold=False)
+        f_sub = _font(11, weight="regular")
         sb = draw.textbbox((0, 0), sub_text, font=f_sub)
         sw = sb[2] - sb[0]
         draw.text(
-            (CX - sw // 2 - sb[0], CY + 15 * S - sb[1]),
-            sub_text,
-            font=f_sub,
-            fill=(*TEXT_MUTED, 255),
+            (CX - sw // 2 - sb[0], CY + 15 * S - sb[1]), sub_text, font=f_sub, fill=TEXT_MUTED
         )
 
     if footer_text:
-        f_ft = _font(12, bold=True, mono=True)
+        f_ft = _font(12, weight="medium", mono=True)
         fb = draw.textbbox((0, 0), footer_text, font=f_ft)
         fw = fb[2] - fb[0]
         draw.text(
-            (CX - fw // 2 - fb[0], CY + R - 4 * S - fb[1]),
+            (CX - fw // 2 - fb[0], CY + R + 2 * S - fb[1]),
             footer_text,
             font=f_ft,
-            fill=(*TEXT_SECONDARY, 255),
+            fill=TEXT_SECONDARY,
         )
 
 
-def _draw_progress_bar(
+def _draw_bar(
     img: Image.Image,
     x: int,
     y: int,
     w: int,
     h: int,
     pct_val: float | None,
-    color_a: tuple[int, int, int],
-    color_b: tuple[int, int, int] | None = None,
+    color: tuple[int, int, int],
 ):
-    draw = ImageDraw.Draw(img, "RGBA")
+    """Draw a clean flat progress bar (zero gradients)."""
+    draw = ImageDraw.Draw(img)
     x0, y0, x1, y1 = x * S, y * S, (x + w) * S, (y + h) * S
     r = (h * S) // 2
-    draw.rounded_rectangle([x0, y0, x1, y1], radius=r, fill=(*TRACK, 255))
+    draw.rounded_rectangle([x0, y0, x1, y1], radius=r, fill=TRACK)
     if pct_val is None or pct_val <= 0:
         return
     val = max(0.0, min(100.0, pct_val))
     fw = max(h * S, int((w * S) * (val / 100.0)))
-    c2 = color_b or color_a
-    # Gradient fill clipped to rounded pill mask.
-    bar_img = Image.new("RGBA", (fw, h * S), (0, 0, 0, 0))
-    bdraw = ImageDraw.Draw(bar_img)
-    for px in range(0, fw, 2):
-        t = px / max(1, fw - 1)
-        cr = int(color_a[0] + (c2[0] - color_a[0]) * t)
-        cg = int(color_a[1] + (c2[1] - color_a[1]) * t)
-        cb = int(color_a[2] + (c2[2] - color_a[2]) * t)
-        bdraw.line([(px, 0), (px, h * S)], fill=(cr, cg, cb, 255), width=2)
-    mask = Image.new("L", (fw, h * S), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, fw - 1, h * S - 1], radius=r, fill=255)
-    img.paste(bar_img, (x0, y0), mask)
+    draw.rounded_rectangle([x0, y0, x0 + fw, y1], radius=r, fill=color)
 
 
 def _draw_segmented_bar(
@@ -475,14 +442,14 @@ def _draw_segmented_bar(
     h: int,
     segments: list[tuple[int, tuple[int, int, int]]],
 ):
-    draw = ImageDraw.Draw(img, "RGBA")
+    draw = ImageDraw.Draw(img)
     x0, y0, x1, y1 = x * S, y * S, (x + w) * S, (y + h) * S
     r = (h * S) // 2
-    draw.rounded_rectangle([x0, y0, x1, y1], radius=r, fill=(*TRACK, 255))
+    draw.rounded_rectangle([x0, y0, x1, y1], radius=r, fill=TRACK)
     total = sum(max(0, count) for count, _ in segments)
     if total <= 0:
         return
-    bar_img = Image.new("RGBA", (w * S, h * S), (*TRACK, 255))
+    bar_img = Image.new("RGB", (w * S, h * S), TRACK)
     bdraw = ImageDraw.Draw(bar_img)
     cursor = 0
     non_zero = [(c, col) for c, col in segments if c > 0]
@@ -492,7 +459,7 @@ def _draw_segmented_bar(
             if idx == len(non_zero) - 1
             else max(4 * S, int(round((w * S) * (count / total))))
         )
-        bdraw.rectangle([cursor, 0, cursor + seg_w, h * S], fill=(*col, 255))
+        bdraw.rectangle([cursor, 0, cursor + seg_w, h * S], fill=col)
         cursor += seg_w
     mask = Image.new("L", (w * S, h * S), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, w * S - 1, h * S - 1], radius=r, fill=255)
@@ -501,33 +468,36 @@ def _draw_segmented_bar(
 
 def _draw_header(
     img: Image.Image,
-    eyebrow: str,
     title: str,
+    subtitle: str,
     *,
-    pills: list[tuple[str, tuple[int, int, int], bool]] = (),
+    badges: list[tuple[str, tuple[int, int, int] | None]] = (),
     width: int = 1100,
 ):
-    draw = ImageDraw.Draw(img, "RGBA")
-    f_eye = _font(11, bold=True)
-    f_title = _font(26, bold=True)
-    draw.text((28 * S, 22 * S), eyebrow.upper(), font=f_eye, fill=(*TEXT_MUTED, 255))
-    # Calculate space taken by right pills.
+    draw = ImageDraw.Draw(img)
     rx = width - 28
-    for text, color, dot in reversed(pills):
-        pw = _draw_pill(img, rx, 26, text, color, dot=dot, font_size=12, align_right=True)
-        rx -= pw + 10
+    for text, dot_col in reversed(badges):
+        pw = _draw_badge(img, rx, 26, text, dot_color=dot_col, font_size=12, align_right=True)
+        rx -= pw + 8
     max_title_w = max(160, rx - 40) * S
     draw.text(
-        (28 * S, 40 * S),
-        _fit_text(draw, title, f_title, max_title_w),
-        font=f_title,
-        fill=(*TEXT_PRIMARY, 255),
+        (28 * S, 22 * S),
+        _fit_text(draw, title, _font(24, weight="semibold"), max_title_w),
+        font=_font(24, weight="semibold"),
+        fill=TEXT_PRIMARY,
     )
+    draw.text(
+        (28 * S, 54 * S),
+        _fit_text(draw, subtitle, _font(13, weight="regular"), max_title_w),
+        font=_font(13, weight="regular"),
+        fill=TEXT_MUTED,
+    )
+    draw.line([(28 * S, 82 * S), ((width - 28) * S, 82 * S)], fill=BORDER_SUB, width=S)
 
 
 def _encode(img: Image.Image) -> bytes:
     w, h = img.size[0] // S, img.size[1] // S
-    final = img.convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
+    final = img.resize((w, h), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
     final.save(buf, format="PNG", optimize=True)
     return buf.getvalue()
@@ -552,227 +522,197 @@ def render_home_card(
     disks = (data.get("storage") or [])[:3]
     has_issues = bool(issues)
     W = 1100
-    H = 445 + (46 if has_issues else 0) + (108 if disks else 0)
-    accent = AMBER if has_issues else EMERALD
-    img = _make_canvas(W, H, accent=accent)
-    draw = ImageDraw.Draw(img, "RGBA")
+    H = 342 + (48 if has_issues else 0) + (104 if disks else 0)
+    img = _make_canvas(W, H)
+    draw = ImageDraw.Draw(img)
 
-    status_pill = (
-        f"{len(issues)} ATTENTION NEEDED" if has_issues else "ALL SYSTEMS HEALTHY",
-        AMBER if has_issues else EMERALD,
-        True,
-    )
-    pills = [
-        (f"UP {_duration(data.get('uptime_seconds'))}", SLATE, False),
-        status_pill,
+    subtitle = f"{_os_name(data)}  ·  Up {_duration(data.get('uptime_seconds'))}  ·  {bot_name}"
+    badges = [
+        (
+            f"{len(issues)} issue{'s' if len(issues) != 1 else ''}" if has_issues else "Healthy",
+            AMBER if has_issues else GREEN,
+        ),
     ]
-    _draw_header(img, f"{bot_name}  ·  {title_suffix}", server_name, pills=pills, width=W)
+    _draw_header(img, server_name, subtitle, badges=badges, width=W)
 
-    y = 92
+    y = 98
     if has_issues:
-        _draw_panel(
-            img,
-            28,
-            y,
-            W - 56,
-            36,
-            radius=10,
-            fill=_blend(CARD_BG, AMBER, 0.14)[:3],
-            border=_blend(CARD_BG, AMBER, 0.45)[:3],
-            accent_top=AMBER,
-        )
-        # Crisp vector amber indicator dot
-        dcx, dcy = 44 * S, (y + 18) * S
-        draw.ellipse(
-            [dcx - 8 * S, dcy - 8 * S, dcx + 8 * S, dcy + 8 * S], fill=_blend(CARD_BG, AMBER, 0.35)
-        )
-        draw.ellipse([dcx - 4 * S, dcy - 4 * S, dcx + 4 * S, dcy + 4 * S], fill=(*AMBER, 255))
-        f_warn = _font(13, bold=True)
+        _draw_card(img, 28, y, W - 56, 36, radius=10, fill=(32, 28, 20), border=(74, 58, 28))
+        _draw_dot(img, 44, y + 18, AMBER, radius=4)
         summary_text = "  ·  ".join(_clean(i, 60) for i in issues[:3])
         draw.text(
-            (60 * S, (y + 9) * S),
-            _fit_text(draw, summary_text, f_warn, (W - 104) * S),
-            font=f_warn,
-            fill=(253, 211, 118, 255),
+            (58 * S, (y + 9) * S),
+            _fit_text(draw, summary_text, _font(13, weight="medium"), (W - 96) * S),
+            font=_font(13, weight="medium"),
+            fill=(250, 214, 122),
         )
         y += 48
 
-    # 3 Glassmorphic KPI Cards
-    gap = 18
-    card_w = (W - 56 - gap * 2) // 3
-    card_h = 224
+    # 3 Clean Bento KPI Tiles (uniform 1px hairline border, no top stripes)
+    gap = 16
+    cw = (W - 56 - gap * 2) // 3
+    ch = 216
 
-    # 1. CPU Gauge Card
+    # 1. CPU
     x1 = 28
     cpu_val = _finite(data.get("cpu_percent"))
-    cpu_col = _usage_color(cpu_val) if cpu_val is not None else INDIGO
-    _draw_panel(img, x1, y, card_w, card_h, accent_top=cpu_col)
+    cpu_col = _usage_color(cpu_val, normal=BLUE)
+    _draw_card(img, x1, y, cw, ch)
     draw.text(
-        ((x1 + 18) * S, (y + 16) * S),
-        "CPU LOAD",
-        font=_font(11, bold=True),
-        fill=(*TEXT_MUTED, 255),
+        ((x1 + 18) * S, (y + 16) * S), "CPU", font=_font(13, weight="medium"), fill=TEXT_SECONDARY
     )
     temp = _finite(data.get("temperature_c"))
     if temp is not None:
-        t_col = CRIMSON if temp >= 85 else AMBER if temp >= 70 else CYAN
-        _draw_pill(
+        t_col = RED if temp >= 85 else AMBER if temp >= 70 else TEXT_SECONDARY
+        _draw_badge(
             img,
-            x1 + card_w - 14,
-            y + 12,
+            x1 + cw - 14,
+            y + 11,
             f"{temp:.0f}°C",
-            t_col,
-            dot=False,
+            text_color=t_col,
             font_size=11,
             mono=True,
             align_right=True,
         )
     _draw_arc_gauge(
         img,
-        x1 + card_w // 2,
-        y + 116,
-        62,
-        12,
+        x1 + cw // 2,
+        y + 114,
+        56,
+        8,
         cpu_val,
         cpu_col,
-        sub_text="processor",
-        footer_text="live host load",
+        sub_text="load",
+        footer_text="processor",
     )
 
-    # 2. Memory Gauge Card
-    x2 = x1 + card_w + gap
+    # 2. Memory
+    x2 = x1 + cw + gap
     mem = data.get("memory") or {}
     mem_pct = (100.0 * mem.get("used", 0) / mem["total"]) if mem.get("total") else None
-    mem_col = _usage_color(mem_pct) if mem_pct is not None else VIOLET
-    _draw_panel(img, x2, y, card_w, card_h, accent_top=mem_col)
+    mem_col = _usage_color(mem_pct, normal=ZINC)
+    _draw_card(img, x2, y, cw, ch)
     draw.text(
-        ((x2 + 18) * S, (y + 16) * S), "MEMORY", font=_font(11, bold=True), fill=(*TEXT_MUTED, 255)
+        ((x2 + 18) * S, (y + 16) * S),
+        "Memory",
+        font=_font(13, weight="medium"),
+        fill=TEXT_SECONDARY,
     )
     _draw_arc_gauge(
         img,
-        x2 + card_w // 2,
-        y + 116,
-        62,
-        12,
+        x2 + cw // 2,
+        y + 114,
+        56,
+        8,
         mem_pct,
         mem_col,
-        sub_text="memory",
+        sub_text="used",
         footer_text=f"{_size(mem.get('used'))} / {_size(mem.get('total'))}",
     )
 
-    # 3. Runtime & Containers Card
-    x3 = x2 + card_w + gap
+    # 3. Containers & Software
+    x3 = x2 + cw + gap
     containers = data.get("containers") or {}
     running = int(containers.get("running") or 0)
     total = int(containers.get("total") or len(services) or 0)
     unhealthy = len(containers.get("unhealthy") or [])
     stopped = max(0, total - running)
     healthy = max(0, running - unhealthy)
-    rt_col = CRIMSON if unhealthy else EMERALD if running else SLATE
-    _draw_panel(img, x3, y, card_w, card_h, accent_top=rt_col)
+    _draw_card(img, x3, y, cw, ch)
     draw.text(
         ((x3 + 18) * S, (y + 16) * S),
-        "CONTAINERS & HOST",
-        font=_font(11, bold=True),
-        fill=(*TEXT_MUTED, 255),
+        "Containers",
+        font=_font(13, weight="medium"),
+        fill=TEXT_SECONDARY,
     )
 
-    big_num = f"{running}"
-    f_big = _font(44, bold=True, mono=True)
-    f_den = _font(22, bold=True, mono=True)
-    draw.text(((x3 + 18) * S, (y + 44) * S), big_num, font=f_big, fill=(*TEXT_PRIMARY, 255))
+    big_num = str(running)
+    f_big = _font(40, weight="semibold")
+    f_den = _font(18, weight="regular")
+    draw.text(((x3 + 18) * S, (y + 46) * S), big_num, font=f_big, fill=TEXT_PRIMARY)
     bw, _ = _text_size(draw, big_num, f_big)
-    draw.text(
-        ((x3 + 22) * S + bw, (y + 62) * S),
-        f"/ {total} running",
-        font=f_den,
-        fill=(*TEXT_SECONDARY, 255),
-    )
+    draw.text(((x3 + 24) * S + bw, (y + 66) * S), f"/ {total} running", font=f_den, fill=TEXT_MUTED)
 
     _draw_segmented_bar(
         img,
         x3 + 18,
         y + 108,
-        card_w - 36,
-        10,
-        [(healthy, EMERALD), (unhealthy, CRIMSON), (stopped, (72, 82, 108))],
+        cw - 36,
+        7,
+        [(healthy, GREEN), (unhealthy, RED), (stopped, (63, 63, 70))],
     )
 
-    # Host OS & Software Update summary inside card 3
-    f_lbl = _font(12, bold=False)
-    f_val = _font(12, bold=True)
-    os_str = _os_name(data)
-    draw.text(((x3 + 18) * S, (y + 132) * S), "Host OS", font=f_lbl, fill=(*TEXT_MUTED, 255))
+    # Clean bottom summary rows inside tile 3
+    draw.line(
+        [((x3 + 18) * S, (y + 132) * S), ((x3 + cw - 18) * S, (y + 132) * S)],
+        fill=BORDER_SUB,
+        width=S,
+    )
+    health_str = f"{unhealthy} unhealthy" if unhealthy else "All containers healthy"
+    _draw_dot(img, x3 + 24, y + 154, RED if unhealthy else GREEN, radius=3)
     draw.text(
-        ((x3 + 18) * S, (y + 148) * S),
-        _fit_text(draw, os_str, f_val, (card_w - 36) * S),
-        font=f_val,
-        fill=(*TEXT_PRIMARY, 255),
+        ((x3 + 36) * S, (y + 146) * S),
+        health_str,
+        font=_font(13, weight="medium"),
+        fill=TEXT_SECONDARY,
     )
 
     bot_info = (updates or {}).get("bot") or {}
     app_count = len((updates or {}).get("updates") or [])
     if bot_info.get("update_available"):
-        sw_text = f"Bot {bot_info.get('current')} -> {bot_info.get('latest')}"
-        sw_col = EMERALD
+        sw_text = f"Update {bot_info.get('current')} → {bot_info.get('latest')}"
+        sw_dot = GREEN
     elif app_count:
-        sw_text = f"{app_count} Runtipi app update{'s' if app_count != 1 else ''}"
-        sw_col = CYAN
+        sw_text = f"{app_count} app update{'s' if app_count != 1 else ''} ready"
+        sw_dot = BLUE
     elif bot_info.get("current"):
-        sw_text = f"v{bot_info.get('current')} up to date"
-        sw_col = SLATE
+        sw_text = f"v{bot_info.get('current')} · Up to date"
+        sw_dot = SLATE
     else:
         ctl = (data.get("container_os") or {}).get("pretty_name") or "Control healthy"
-        sw_text = _clean(ctl, 30)
-        sw_col = SLATE
-    _draw_pill(
-        img,
-        x3 + 18,
-        y + 178,
-        _fit_text(draw, sw_text, _font(11, bold=True), (card_w - 60) * S),
-        sw_col,
-        dot=True,
-        font_size=11,
+        sw_text = _clean(ctl, 32)
+        sw_dot = SLATE
+    _draw_dot(img, x3 + 24, y + 182, sw_dot, radius=3)
+    draw.text(
+        ((x3 + 36) * S, (y + 174) * S),
+        _fit_text(draw, sw_text, _font(13, weight="regular"), (cw - 52) * S),
+        font=_font(13, weight="regular"),
+        fill=TEXT_MUTED,
     )
 
-    y += card_h + 18
+    y += ch + 16
 
-    # Storage Capacity Strip
+    # Clean flat storage tiles
     if disks:
-        d_w = (W - 56 - gap * (len(disks) - 1)) // len(disks)
-        d_h = 92
+        dw = (W - 56 - gap * (len(disks) - 1)) // len(disks)
+        dh = 86
         for idx, disk in enumerate(disks):
-            dx = 28 + idx * (d_w + gap)
+            dx = 28 + idx * (dw + gap)
             dpct = _finite(disk.get("percent"))
-            dcol = _usage_color(dpct)
-            dcol_b = CYAN if dcol == EMERALD else dcol
-            _draw_panel(img, dx, y, d_w, d_h, radius=14, fill=CARD_BG, border=BORDER)
-            label = _clean(disk.get("label") or "Volume", 36)
+            dcol = _usage_color(dpct, normal=ZINC)
+            _draw_card(img, dx, y, dw, dh)
+            label = _clean(disk.get("label") or "Volume", 34)
             draw.text(
                 ((dx + 16) * S, (y + 14) * S),
-                _fit_text(draw, label, _font(13, bold=True), (d_w - 86) * S),
-                font=_font(13, bold=True),
-                fill=(*TEXT_PRIMARY, 255),
+                _fit_text(draw, label, _font(13, weight="medium"), (dw - 78) * S),
+                font=_font(13, weight="medium"),
+                fill=TEXT_PRIMARY,
             )
             pct_str = f"{dpct:.0f}%" if dpct is not None else "N/A"
-            _draw_pill(
-                img,
-                dx + d_w - 14,
-                y + 10,
+            pw_px, _ = _text_size(draw, pct_str, _font(13, weight="semibold", mono=True))
+            draw.text(
+                ((dx + dw - 16) * S - pw_px, (y + 14) * S),
                 pct_str,
-                dcol,
-                dot=False,
-                font_size=11,
-                mono=True,
-                align_right=True,
+                font=_font(13, weight="semibold", mono=True),
+                fill=dcol if dpct and dpct >= 80 else TEXT_PRIMARY,
             )
-            _draw_progress_bar(img, dx + 16, y + 44, d_w - 32, 10, dpct, dcol, dcol_b)
+            _draw_bar(img, dx + 16, y + 42, dw - 32, 6, dpct, dcol)
             cap = f"{_size(disk.get('used'))} used  ·  {_size(disk.get('free'))} free"
             draw.text(
-                ((dx + 16) * S, (y + 64) * S),
-                _fit_text(draw, cap, _font(11, mono=True), (d_w - 32) * S),
+                ((dx + 16) * S, (y + 58) * S),
+                _fit_text(draw, cap, _font(11, mono=True), (dw - 32) * S),
                 font=_font(11, mono=True),
-                fill=(*TEXT_SECONDARY, 255),
+                fill=TEXT_MUTED,
             )
 
     return _encode(img)
@@ -786,7 +726,7 @@ def render_services_card(
     controlling: bool = False,
     policy_mode: str = "opt-out",
 ) -> bytes:
-    W, H = 1100, 240
+    W, H = 1100, 224
     total = len(rows)
     running = sum(1 for r in rows if str(r.get("state", "")).lower() == "running")
     unhealthy = sum(
@@ -797,128 +737,112 @@ def render_services_card(
     healthy = max(0, running - unhealthy)
     stopped = max(0, total - running)
 
-    accent = CRIMSON if unhealthy else INDIGO
-    img = _make_canvas(W, H, accent=accent)
-    draw = ImageDraw.Draw(img, "RGBA")
+    img = _make_canvas(W, H)
+    draw = ImageDraw.Draw(img)
 
-    title = "Container Controls" if controlling else "Docker Services"
-    eyebrow = "SETTINGS  ›  CONTROLS" if controlling else "HOMELAB CONTROL  ›  SERVICES"
-    pills = [(f"PAGE {page + 1}/{total_pages}", SLATE, False)]
-    if controlling:
-        pills.insert(0, (f"POLICY: {policy_mode.upper()}", INDIGO, False))
-    _draw_header(img, eyebrow, title, pills=pills, width=W)
+    title = "Container Controls" if controlling else "Services"
+    sub = (
+        f"Default policy: {policy_mode}  ·  Page {page + 1} of {total_pages}"
+        if controlling
+        else f"Docker container discovery  ·  Page {page + 1} of {total_pages}"
+    )
+    badges = [
+        (
+            f"{running}/{total} running",
+            GREEN if unhealthy == 0 and running else RED if unhealthy else SLATE,
+        )
+    ]
+    _draw_header(img, title, sub, badges=badges, width=W)
 
     if controlling:
         kpis = [
-            ("TOTAL", str(total), TEXT_PRIMARY, SLATE),
-            ("ENABLED", str(manageable), EMERALD, EMERALD),
-            ("READ-ONLY", str(max(0, total - manageable - protected)), CYAN, CYAN),
-            ("PROTECTED", str(protected), AMBER, AMBER),
+            ("Total", str(total), TEXT_PRIMARY),
+            ("Enabled", str(manageable), GREEN if manageable else TEXT_SECONDARY),
+            ("Read-only", str(max(0, total - manageable - protected)), TEXT_PRIMARY),
+            ("Protected", str(protected), AMBER if protected else TEXT_SECONDARY),
         ]
         segs = [
-            (manageable, EMERALD),
-            (max(0, total - manageable - protected), CYAN),
+            (manageable, GREEN),
+            (max(0, total - manageable - protected), ZINC),
             (protected, AMBER),
         ]
     else:
         kpis = [
-            ("TOTAL", str(total), TEXT_PRIMARY, SLATE),
-            ("RUNNING", str(running), EMERALD, EMERALD),
-            ("HEALTHY", str(healthy), CYAN, CYAN),
-            (
-                "ATTENTION",
-                str(unhealthy),
-                CRIMSON if unhealthy else SLATE,
-                CRIMSON if unhealthy else SLATE,
-            ),
+            ("Total", str(total), TEXT_PRIMARY),
+            ("Running", str(running), GREEN if running else TEXT_SECONDARY),
+            ("Healthy", str(healthy), TEXT_PRIMARY),
+            ("Attention", str(unhealthy), RED if unhealthy else TEXT_MUTED),
         ]
-        segs = [(healthy, EMERALD), (unhealthy, CRIMSON), (stopped, (72, 82, 108))]
+        segs = [(healthy, GREEN), (unhealthy, RED), (stopped, (63, 63, 70))]
 
     gap = 16
     kw = (W - 56 - gap * 3) // 4
-    y = 92
-    for idx, (lbl, val, vcol, top_col) in enumerate(kpis):
+    y = 98
+    for idx, (lbl, val, vcol) in enumerate(kpis):
         kx = 28 + idx * (kw + gap)
-        _draw_panel(img, kx, y, kw, 90, radius=14, accent_top=top_col)
+        _draw_card(img, kx, y, kw, 84)
         draw.text(
-            ((kx + 18) * S, (y + 14) * S), lbl, font=_font(11, bold=True), fill=(*TEXT_MUTED, 255)
+            ((kx + 16) * S, (y + 14) * S), lbl, font=_font(12, weight="medium"), fill=TEXT_MUTED
         )
-        draw.text(
-            ((kx + 18) * S, (y + 38) * S),
-            val,
-            font=_font(32, bold=True, mono=True),
-            fill=(*vcol, 255),
-        )
+        draw.text(((kx + 16) * S, (y + 38) * S), val, font=_font(28, weight="semibold"), fill=vcol)
 
-    _draw_segmented_bar(img, 28, 202, W - 56, 12, segs)
+    _draw_segmented_bar(img, 28, 198, W - 56, 8, segs)
     return _encode(img)
 
 
 def render_service_detail_card(item: dict) -> bytes:
-    W, H = 1100, 260
+    W, H = 1100, 248
     state = str(item.get("state") or "unknown").lower()
     health = str(item.get("health") or "unknown").lower()
-    accent = (
-        CRIMSON
-        if health in {"unhealthy", "unreachable"}
-        else EMERALD
-        if state == "running"
-        else SLATE
-    )
-    img = _make_canvas(W, H, accent=accent)
-    draw = ImageDraw.Draw(img, "RGBA")
+    hcol = RED if health in {"unhealthy", "unreachable"} else GREEN if state == "running" else SLATE
+    img = _make_canvas(W, H)
+    draw = ImageDraw.Draw(img)
 
     label = _clean(item.get("label") or item.get("key"), 60)
     _draw_header(
         img,
-        "SERVICES  ›  CONTAINER",
         label,
-        pills=[
-            (health.upper(), accent, True),
-            (state.upper(), EMERALD if state == "running" else SLATE, False),
-        ],
+        f"Container  ·  {_clean(item.get('container') or item.get('key'), 80)}",
+        badges=[(f"{state.title()} · {health}", hcol)],
         width=W,
     )
 
     access = (
-        "PROTECTED"
+        "Protected"
         if item.get("protected")
-        else "CONTROLLABLE"
+        else "Controllable"
         if item.get("manageable")
-        else "READ-ONLY"
+        else "Read-only"
     )
-    access_col = AMBER if item.get("protected") else EMERALD if item.get("manageable") else SLATE
+    access_col = (
+        AMBER if item.get("protected") else GREEN if item.get("manageable") else TEXT_SECONDARY
+    )
 
     gap = 16
     cw = (W - 56 - gap * 2) // 3
-    y = 94
+    y = 98
     tiles = [
-        ("CONTAINER", _clean(item.get("container") or item.get("key"), 40), INDIGO),
-        ("HEALTH STATUS", health.title(), accent),
-        ("CONTROL ACCESS", access, access_col),
+        ("State", state.title(), GREEN if state == "running" else TEXT_SECONDARY),
+        ("Health", health.title(), hcol),
+        ("Control Access", access, access_col),
     ]
     for idx, (k, v, col) in enumerate(tiles):
         tx = 28 + idx * (cw + gap)
-        _draw_panel(img, tx, y, cw, 82, radius=14, accent_top=col)
+        _draw_card(img, tx, y, cw, 76)
         draw.text(
-            ((tx + 16) * S, (y + 14) * S), k, font=_font(11, bold=True), fill=(*TEXT_MUTED, 255)
+            ((tx + 16) * S, (y + 14) * S), k, font=_font(12, weight="medium"), fill=TEXT_MUTED
         )
-        draw.text(
-            ((tx + 16) * S, (y + 40) * S),
-            _fit_text(draw, v, _font(17, bold=True, mono=(idx == 0)), (cw - 32) * S),
-            font=_font(17, bold=True, mono=(idx == 0)),
-            fill=(*TEXT_PRIMARY, 255),
-        )
+        draw.text(((tx + 16) * S, (y + 38) * S), v, font=_font(18, weight="semibold"), fill=col)
 
     detail = _clean(
         item.get("health_detail") or item.get("status") or "No extra status detail returned", 140
     )
-    _draw_panel(img, 28, 192, W - 56, 44, radius=12, fill=CARD_ALT)
+    _draw_card(img, 28, 188, W - 56, 40, radius=10, fill=SURFACE_ALT)
     draw.text(
-        (44 * S, 205 * S),
-        _fit_text(draw, detail, _font(13, mono=True), (W - 88) * S),
-        font=_font(13, mono=True),
-        fill=(*TEXT_SECONDARY, 255),
+        (44 * S, 200 * S),
+        _fit_text(draw, detail, _font(12, mono=True), (W - 88) * S),
+        font=_font(12, mono=True),
+        fill=TEXT_SECONDARY,
     )
     return _encode(img)
 
@@ -932,138 +856,104 @@ def render_tasks_card(
     mem_pct = (100.0 * host.get("used", 0) / host["total"]) if host.get("total") else None
 
     W = 1100
-    H = 220 + max(1, len(rows)) * 52 + 24
-    accent = CYAN if live else INDIGO
-    img = _make_canvas(W, H, accent=accent)
-    draw = ImageDraw.Draw(img, "RGBA")
+    table_h = 36 + max(1, len(rows)) * 46
+    H = 212 + table_h + 24
+    img = _make_canvas(W, H)
+    draw = ImageDraw.Draw(img)
 
-    pills = [(f"PAGE {page + 1}/{total_pages}", SLATE, False)]
+    badges = [(f"Page {page + 1}/{total_pages}", None)]
     if live:
-        pills.insert(0, ("LIVE 1M", CRIMSON, True))
-    pills.insert(
-        0,
-        (
-            f"{docker.get('sampled', len(rows))}/{docker.get('running', len(rows))} SAMPLED",
-            CYAN,
-            False,
-        ),
-    )
-    _draw_header(img, "HOMELAB CONTROL  ›  TELEMETRY", "Task Manager", pills=pills, width=W)
-
-    # Top host & docker totals bar
-    _draw_panel(img, 28, 90, W - 56, 98, radius=14, accent_top=accent)
-    draw.text((46 * S, 104 * S), "HOST MEMORY", font=_font(11, bold=True), fill=(*TEXT_MUTED, 255))
-    draw.text(
-        (170 * S, 102 * S),
-        f"{_size(host.get('used'))} / {_size(host.get('total'))}",
-        font=_font(13, bold=True, mono=True),
-        fill=(*TEXT_PRIMARY, 255),
-    )
-    _draw_progress_bar(img, 46, 128, 460, 10, mem_pct, INDIGO, CYAN)
-    draw.text(
-        (520 * S, 123 * S),
-        f"{mem_pct:.0f}%" if mem_pct is not None else "N/A",
-        font=_font(13, bold=True, mono=True),
-        fill=(*TEXT_PRIMARY, 255),
-    )
-
-    # Right-side Docker summary pills inside top panel
-    _draw_pill(
+        badges.insert(0, ("Live · 1m", RED))
+    _draw_header(
         img,
-        W - 46,
-        104,
-        f"DOCKER CPU {(_finite(docker.get('cpu_percent')) or 0):.1f}%",
-        CYAN,
-        dot=False,
-        font_size=12,
-        mono=True,
-        align_right=True,
-    )
-    _draw_pill(
-        img,
-        W - 46,
-        142,
-        f"WORKING SET {_size(docker.get('memory_used'))}",
-        VIOLET,
-        dot=False,
-        font_size=12,
-        mono=True,
-        align_right=True,
-    )
-    draw.text(
-        (46 * S, 154 * S),
-        "CPU bar = container CPU%  ·  RAM bar = share of host RAM",
-        font=_font(11),
-        fill=(*TEXT_MUTED, 255),
+        "Task Manager",
+        f"{docker.get('sampled', len(rows))}/{docker.get('running', len(rows))} containers sampled  ·  Docker CPU {(_finite(docker.get('cpu_percent')) or 0):.1f}%  ·  Working set {_size(docker.get('memory_used'))}",
+        badges=badges,
+        width=W,
     )
 
-    # Ranked container bar chart
-    y = 206
+    # Compact Host Memory summary card
+    _draw_card(img, 28, 98, W - 56, 72)
+    draw.text(
+        (46 * S, 112 * S), "Host Memory", font=_font(13, weight="medium"), fill=TEXT_SECONDARY
+    )
+    mem_right = (
+        f"{_size(host.get('used'))} / {_size(host.get('total'))}  ({mem_pct:.0f}%)"
+        if mem_pct is not None
+        else "Not reported"
+    )
+    mr_w, _ = _text_size(draw, mem_right, _font(13, weight="medium", mono=True))
+    draw.text(
+        ((W - 46) * S - mr_w, 112 * S),
+        mem_right,
+        font=_font(13, weight="medium", mono=True),
+        fill=TEXT_PRIMARY,
+    )
+    _draw_bar(img, 46, 144, W - 92, 7, mem_pct, _usage_color(mem_pct, normal=ZINC))
+
+    # Clean hairline-divided Activity Monitor table
+    ty = 186
+    _draw_card(img, 28, ty, W - 56, table_h)
+    f_col = _font(11, weight="medium")
+    draw.text((46 * S, (ty + 11) * S), "CONTAINER", font=f_col, fill=TEXT_MUTED)
+    draw.text((310 * S, (ty + 11) * S), "CPU", font=f_col, fill=TEXT_MUTED)
+    draw.text((610 * S, (ty + 11) * S), "MEMORY", font=f_col, fill=TEXT_MUTED)
+    draw.text((970 * S, (ty + 11) * S), "PIDS", font=f_col, fill=TEXT_MUTED)
+
+    ry = ty + 36
     if not rows:
-        _draw_panel(img, 28, y, W - 56, 52, radius=12)
+        draw.line([(28 * S, ry * S), ((W - 28) * S, ry * S)], fill=BORDER_SUB, width=S)
         draw.text(
-            (46 * S, (y + 17) * S),
-            "No running container resource samples returned.",
-            font=_font(14),
-            fill=(*TEXT_SECONDARY, 255),
+            (46 * S, (ry + 14) * S),
+            "No running container samples returned.",
+            font=_font(13),
+            fill=TEXT_SECONDARY,
         )
     else:
         host_total = _finite(host.get("total")) or 1.0
         max_cpu = max([100.0, *(_finite(r.get("cpu_percent")) or 0.0 for r in rows)])
         for row in rows:
-            _draw_panel(img, 28, y, W - 56, 44, radius=10, fill=CARD_BG)
-            name = _clean(row.get("label") or row.get("name"), 40)
+            draw.line([(28 * S, ry * S), ((W - 28) * S, ry * S)], fill=BORDER_SUB, width=S)
+            name = _clean(row.get("label") or row.get("name"), 36)
             cpu = _finite(row.get("cpu_percent")) or 0.0
             ram = _finite(row.get("memory_used")) or 0.0
             ram_pct = min(100.0, 100.0 * ram / max(1.0, host_total))
-            pids = row.get("pids", "—")
+            pids = str(row.get("pids", "—"))
 
             draw.text(
-                (44 * S, (y + 13) * S),
-                _fit_text(draw, name, _font(13, bold=True), 230 * S),
-                font=_font(13, bold=True),
-                fill=(*TEXT_PRIMARY, 255),
+                (46 * S, (ry + 14) * S),
+                _fit_text(draw, name, _font(13, weight="medium"), 246 * S),
+                font=_font(13, weight="medium"),
+                fill=TEXT_PRIMARY,
             )
-            # CPU bar
-            _draw_progress_bar(
-                img, 290, y + 17, 210, 10, min(100.0, 100.0 * cpu / max_cpu), CYAN, INDIGO
-            )
+            _draw_bar(img, 310, ry + 20, 185, 6, min(100.0, 100.0 * cpu / max_cpu), BLUE)
             draw.text(
-                (512 * S, (y + 14) * S),
+                (510 * S, (ry + 15) * S),
                 f"{cpu:5.1f}%",
-                font=_font(12, bold=True, mono=True),
-                fill=(*CYAN, 255),
+                font=_font(12, weight="medium", mono=True),
+                fill=TEXT_PRIMARY,
             )
-            # RAM bar
-            _draw_progress_bar(img, 600, y + 17, 210, 10, ram_pct, EMERALD, VIOLET)
+
+            _draw_bar(img, 610, ry + 20, 185, 6, ram_pct, ZINC)
             draw.text(
-                (822 * S, (y + 14) * S),
+                (810 * S, (ry + 15) * S),
                 f"{_size(ram):>9}",
-                font=_font(12, bold=True, mono=True),
-                fill=(*TEXT_PRIMARY, 255),
+                font=_font(12, weight="medium", mono=True),
+                fill=TEXT_SECONDARY,
             )
-            draw.text(
-                (955 * S, (y + 14) * S),
-                f"{pids} PIDs",
-                font=_font(11, mono=True),
-                fill=(*TEXT_MUTED, 255),
-            )
-            y += 52
+            draw.text((970 * S, (ry + 15) * S), pids, font=_font(12, mono=True), fill=TEXT_MUTED)
+            ry += 46
 
     return _encode(img)
 
 
 def render_task_detail_card(task: dict) -> bytes:
-    W, H = 1100, 310
-    img = _make_canvas(W, H, accent=CYAN)
-    draw = ImageDraw.Draw(img, "RGBA")
+    W, H = 1100, 312
+    img = _make_canvas(W, H)
+    draw = ImageDraw.Draw(img)
     name = _clean(task.get("label") or task.get("name"), 60)
     _draw_header(
-        img,
-        "TASK MANAGER  ›  CONTAINER",
-        name,
-        pills=[("READ-ONLY TELEMETRY", CYAN, True)],
-        width=W,
+        img, name, "Read-only container resource counters", badges=[("Telemetry", BLUE)], width=W
     )
 
     cpu = _finite(task.get("cpu_percent"))
@@ -1075,85 +965,76 @@ def render_task_detail_card(task: dict) -> bytes:
         else None
     )
 
-    gap = 18
+    gap = 16
     cw = (W - 56 - gap * 2) // 3
-    y = 92
-    ch = 192
+    y, ch = 98, 190
 
-    _draw_panel(img, 28, y, cw, ch, accent_top=CYAN)
-    draw.text(
-        (46 * S, (y + 14) * S),
-        "CPU UTILIZATION",
-        font=_font(11, bold=True),
-        fill=(*TEXT_MUTED, 255),
-    )
+    _draw_card(img, 28, y, cw, ch)
+    draw.text((46 * S, (y + 14) * S), "CPU", font=_font(13, weight="medium"), fill=TEXT_SECONDARY)
     _draw_arc_gauge(
         img,
         28 + cw // 2,
-        y + 112,
-        58,
-        11,
+        y + 106,
+        52,
+        8,
         min(100.0, cpu) if cpu is not None else None,
-        CYAN,
+        BLUE,
         center_text=f"{cpu:.1f}%" if cpu is not None else "N/A",
         sub_text="docker cpu",
     )
 
     x2 = 28 + cw + gap
-    _draw_panel(img, x2, y, cw, ch, accent_top=VIOLET)
+    _draw_card(img, x2, y, cw, ch)
     draw.text(
         ((x2 + 18) * S, (y + 14) * S),
-        "MEMORY USAGE",
-        font=_font(11, bold=True),
-        fill=(*TEXT_MUTED, 255),
+        "Memory",
+        font=_font(13, weight="medium"),
+        fill=TEXT_SECONDARY,
     )
     _draw_arc_gauge(
         img,
         x2 + cw // 2,
-        y + 106,
-        54,
-        11,
+        y + 102,
+        50,
+        8,
         mem_pct,
-        VIOLET,
+        ZINC,
         center_text=_size(mem_used),
-        sub_text="memory",
+        sub_text="used",
         footer_text=f"limit {_size(mem_limit)}",
     )
 
     x3 = x2 + cw + gap
-    _draw_panel(img, x3, y, cw, ch, accent_top=EMERALD)
+    _draw_card(img, x3, y, cw, ch)
     draw.text(
         ((x3 + 18) * S, (y + 14) * S),
-        "PROCESSES & I/O",
-        font=_font(11, bold=True),
-        fill=(*TEXT_MUTED, 255),
+        "Processes & I/O",
+        font=_font(13, weight="medium"),
+        fill=TEXT_SECONDARY,
     )
     draw.text(
         ((x3 + 18) * S, (y + 44) * S),
         str(task.get("pids", "N/A")),
-        font=_font(34, bold=True, mono=True),
-        fill=(*TEXT_PRIMARY, 255),
+        font=_font(34, weight="semibold"),
+        fill=TEXT_PRIMARY,
     )
-    draw.text(((x3 + 18) * S, (y + 88) * S), "active PIDs", font=_font(12), fill=(*TEXT_MUTED, 255))
-    _draw_pill(
-        img,
-        x3 + 18,
-        y + 118,
-        f"RX  {_size(task.get('network_rx'))}",
-        EMERALD,
-        dot=False,
-        font_size=12,
-        mono=True,
+    draw.text(((x3 + 18) * S, (y + 86) * S), "Active PIDs", font=_font(12), fill=TEXT_MUTED)
+    draw.line(
+        [((x3 + 18) * S, (y + 114) * S), ((x3 + cw - 18) * S, (y + 114) * S)],
+        fill=BORDER_SUB,
+        width=S,
     )
-    _draw_pill(
-        img,
-        x3 + 18,
-        y + 150,
-        f"TX  {_size(task.get('network_tx'))}",
-        INDIGO,
-        dot=False,
-        font_size=12,
-        mono=True,
+    draw.text(
+        ((x3 + 18) * S, (y + 126) * S),
+        f"RX   {_size(task.get('network_rx'))}",
+        font=_font(12, weight="medium", mono=True),
+        fill=TEXT_SECONDARY,
+    )
+    draw.text(
+        ((x3 + 18) * S, (y + 152) * S),
+        f"TX   {_size(task.get('network_tx'))}",
+        font=_font(12, weight="medium", mono=True),
+        fill=TEXT_SECONDARY,
     )
     return _encode(img)
 
@@ -1167,130 +1048,116 @@ def render_storage_card(data: dict, server_name: str = "Home server") -> bytes:
 
     W = 1100
     disk_rows = max(1, (len(disks) + 1) // 2)
-    drive_rows = max(1, (len(drives) + 1) // 2)
-    H = 104 + disk_rows * 102 + 40 + drive_rows * 68 + 24
-    img = _make_canvas(W, H, accent=AMBER if warn else CYAN)
-    draw = ImageDraw.Draw(img, "RGBA")
+    drive_table_h = 36 + max(1, len(drives)) * 44
+    H = 98 + disk_rows * 100 + 18 + drive_table_h + 24
+    img = _make_canvas(W, H)
+    draw = ImageDraw.Draw(img)
     _draw_header(
         img,
-        f"HOMELAB CONTROL  ·  {server_name}",
-        "Storage & SMART Drives",
-        pills=[
-            (f"{len(disks)} VOLUMES", CYAN, False),
-            (f"{len(drives)} DRIVES", AMBER if warn else EMERALD, True),
-        ],
+        "Storage & Drives",
+        f"{server_name}  ·  {len(disks)} volumes  ·  {len(drives)} SMART drives",
+        badges=[("Attention" if warn else "Healthy", AMBER if warn else GREEN)],
         width=W,
     )
 
-    y = 94
-    gap = 18
+    y = 98
+    gap = 16
     col_w = (W - 56 - gap) // 2
     if not disks:
-        _draw_panel(img, 28, y, W - 56, 86, radius=14)
+        _draw_card(img, 28, y, W - 56, 84)
         draw.text(
             (46 * S, (y + 32) * S),
             "No storage mounts reported.",
             font=_font(14),
-            fill=(*TEXT_SECONDARY, 255),
+            fill=TEXT_SECONDARY,
         )
-        y += 102
+        y += 100
     else:
         for idx, disk in enumerate(disks):
             col = idx % 2
             row = idx // 2
             dx = 28 + col * (col_w + gap)
-            dy = y + row * 102
+            dy = y + row * 100
             pct_val = _finite(disk.get("percent"))
-            dcol = _usage_color(pct_val)
-            _draw_panel(img, dx, dy, col_w, 88, radius=14, accent_top=dcol)
+            dcol = _usage_color(pct_val, normal=ZINC)
+            _draw_card(img, dx, dy, col_w, 86)
             draw.text(
                 ((dx + 18) * S, (dy + 14) * S),
                 _fit_text(
-                    draw, _clean(disk.get("label"), 45), _font(14, bold=True), (col_w - 100) * S
+                    draw,
+                    _clean(disk.get("label"), 42),
+                    _font(14, weight="medium"),
+                    (col_w - 90) * S,
                 ),
-                font=_font(14, bold=True),
-                fill=(*TEXT_PRIMARY, 255),
+                font=_font(14, weight="medium"),
+                fill=TEXT_PRIMARY,
             )
-            _draw_pill(
-                img,
-                dx + col_w - 14,
-                dy + 10,
-                f"{pct_val:.0f}%" if pct_val is not None else "N/A",
-                dcol,
-                dot=False,
-                font_size=11,
-                mono=True,
-                align_right=True,
-            )
-            _draw_progress_bar(
-                img,
-                dx + 18,
-                dy + 44,
-                col_w - 36,
-                10,
-                pct_val,
-                dcol,
-                CYAN if dcol == EMERALD else dcol,
-            )
+            pct_str = f"{pct_val:.0f}%" if pct_val is not None else "N/A"
+            pw_px, _ = _text_size(draw, pct_str, _font(14, weight="semibold", mono=True))
             draw.text(
-                ((dx + 18) * S, (dy + 62) * S),
+                ((dx + col_w - 18) * S - pw_px, (dy + 14) * S),
+                pct_str,
+                font=_font(14, weight="semibold", mono=True),
+                fill=dcol if pct_val and pct_val >= 80 else TEXT_PRIMARY,
+            )
+            _draw_bar(img, dx + 18, dy + 44, col_w - 36, 6, pct_val, dcol)
+            draw.text(
+                ((dx + 18) * S, (dy + 60) * S),
                 f"{_size(disk.get('used'))} used  ·  {_size(disk.get('free'))} free  ·  {_size(disk.get('total'))} total",
                 font=_font(11, mono=True),
-                fill=(*TEXT_SECONDARY, 255),
+                fill=TEXT_MUTED,
             )
-        y += disk_rows * 102
+        y += disk_rows * 100
 
+    # Clean SMART drives table
+    ty = y + 12
+    _draw_card(img, 28, ty, W - 56, drive_table_h)
     draw.text(
-        (28 * S, (y + 8) * S),
-        "SMART DRIVE HEALTH",
-        font=_font(11, bold=True),
-        fill=(*TEXT_MUTED, 255),
+        (46 * S, (ty + 11) * S), "SMART DRIVE", font=_font(11, weight="medium"), fill=TEXT_MUTED
     )
-    y += 32
+    draw.text((640 * S, (ty + 11) * S), "STATUS", font=_font(11, weight="medium"), fill=TEXT_MUTED)
+    draw.text((960 * S, (ty + 11) * S), "TEMP", font=_font(11, weight="medium"), fill=TEXT_MUTED)
+
+    ry = ty + 36
     if not drives:
-        _draw_panel(img, 28, y, W - 56, 56, radius=12)
+        draw.line([(28 * S, ry * S), ((W - 28) * S, ry * S)], fill=BORDER_SUB, width=S)
         draw.text(
-            (46 * S, (y + 19) * S),
+            (46 * S, (ry + 13) * S),
             "Drive monitoring has not returned a sample.",
             font=_font(13),
-            fill=(*TEXT_SECONDARY, 255),
+            fill=TEXT_SECONDARY,
         )
     else:
-        for idx, drive in enumerate(drives):
-            col = idx % 2
-            row = idx // 2
-            dx = 28 + col * (col_w + gap)
-            dy = y + row * 68
-            scol = CRIMSON if drive.get("critical") else AMBER if drive.get("warning") else EMERALD
-            _draw_panel(img, dx, dy, col_w, 56, radius=12, fill=CARD_BG)
+        for drive in drives:
+            draw.line([(28 * S, ry * S), ((W - 28) * S, ry * S)], fill=BORDER_SUB, width=S)
+            scol = RED if drive.get("critical") else AMBER if drive.get("warning") else GREEN
             draw.text(
-                ((dx + 16) * S, (dy + 11) * S),
+                (46 * S, (ry + 13) * S),
                 _fit_text(
-                    draw, _clean(drive.get("model"), 45), _font(13, bold=True), (col_w - 170) * S
+                    draw, _clean(drive.get("model"), 55), _font(13, weight="medium"), 560 * S
                 ),
-                font=_font(13, bold=True),
-                fill=(*TEXT_PRIMARY, 255),
+                font=_font(13, weight="medium"),
+                fill=TEXT_PRIMARY,
             )
+            _draw_dot(img, 646, ry + 22, scol, radius=4)
             draw.text(
-                ((dx + 16) * S, (dy + 31) * S),
-                _clean(drive.get("state"), 35),
-                font=_font(11),
-                fill=(*scol, 255),
+                (660 * S, (ry + 13) * S),
+                _clean(drive.get("state"), 32),
+                font=_font(13),
+                fill=TEXT_SECONDARY,
             )
             if drive.get("temperature_c") is not None:
                 temp = _finite(drive.get("temperature_c")) or 0
-                tcol = CRIMSON if temp >= 55 else AMBER if temp >= 45 else CYAN
-                _draw_pill(
-                    img,
-                    dx + col_w - 14,
-                    dy + 14,
+                tcol = RED if temp >= 55 else AMBER if temp >= 45 else TEXT_PRIMARY
+                draw.text(
+                    (960 * S, (ry + 14) * S),
                     f"{temp:.0f}°C",
-                    tcol,
-                    dot=False,
-                    font_size=11,
-                    mono=True,
-                    align_right=True,
+                    font=_font(13, weight="medium", mono=True),
+                    fill=tcol,
                 )
+            else:
+                draw.text((960 * S, (ry + 14) * S), "—", font=_font(13, mono=True), fill=TEXT_MUTED)
+            ry += 44
     return _encode(img)
 
 
@@ -1301,45 +1168,41 @@ def render_providers_card(
     *,
     pills: list[tuple[str, tuple[int, int, int], bool]] = (),
     top_tiles: list[tuple[str, str, tuple[int, int, int]]] = (),
-    accent: tuple[int, int, int] = INDIGO,
+    accent: tuple[int, int, int] = BLUE,
 ) -> bytes:
-    """Shared sleek graphical card for Media Stack and Network & DNS screens."""
+    """Clean architectural grid card for Media Stack, Network & DNS, and Minecraft."""
     items = providers[:9]
     grid_rows = max(1, (len(items) + 2) // 3)
     W = 1100
-    H = 104 + (92 if top_tiles else 0) + grid_rows * 72 + 24
-    img = _make_canvas(W, H, accent=accent)
-    draw = ImageDraw.Draw(img, "RGBA")
-    _draw_header(img, eyebrow, title, pills=pills, width=W)
+    H = 98 + (88 if top_tiles else 0) + grid_rows * 68 + 24
+    img = _make_canvas(W, H)
+    draw = ImageDraw.Draw(img)
 
-    y = 92
+    badges = [(txt, col if dot else None) for txt, col, dot in pills]
+    _draw_header(img, title, eyebrow, badges=badges, width=W)
+
+    y = 98
     gap = 16
     if top_tiles:
         tw = (W - 56 - gap * (len(top_tiles) - 1)) // len(top_tiles)
         for idx, (lbl, val, col) in enumerate(top_tiles):
             tx = 28 + idx * (tw + gap)
-            _draw_panel(img, tx, y, tw, 76, radius=14, accent_top=col)
+            _draw_card(img, tx, y, tw, 72)
             draw.text(
-                ((tx + 16) * S, (y + 13) * S),
-                lbl.upper(),
-                font=_font(11, bold=True),
-                fill=(*TEXT_MUTED, 255),
+                ((tx + 16) * S, (y + 13) * S), lbl, font=_font(12, weight="medium"), fill=TEXT_MUTED
             )
             draw.text(
                 ((tx + 16) * S, (y + 36) * S),
-                _fit_text(draw, val, _font(18, bold=True, mono=True), (tw - 32) * S),
-                font=_font(18, bold=True, mono=True),
-                fill=(*TEXT_PRIMARY, 255),
+                _fit_text(draw, val, _font(17, weight="semibold", mono=True), (tw - 32) * S),
+                font=_font(17, weight="semibold", mono=True),
+                fill=TEXT_PRIMARY,
             )
-        y += 92
+        y += 88
 
     if not items:
-        _draw_panel(img, 28, y, W - 56, 60, radius=12)
+        _draw_card(img, 28, y, W - 56, 56)
         draw.text(
-            (46 * S, (y + 21) * S),
-            "No providers detected.",
-            font=_font(14),
-            fill=(*TEXT_SECONDARY, 255),
+            (46 * S, (y + 19) * S), "No providers detected.", font=_font(14), fill=TEXT_SECONDARY
         )
     else:
         pw = (W - 56 - gap * 2) // 3
@@ -1347,14 +1210,10 @@ def render_providers_card(
             col = idx % 3
             row = idx // 3
             px = 28 + col * (pw + gap)
-            py = y + row * 72
+            py = y + row * 68
             online = bool(prov.get("online"))
-            pcol = EMERALD if online else CRIMSON
-            _draw_panel(img, px, py, pw, 60, radius=12, fill=CARD_BG)
-            # Glowing status dot
-            dcx, dcy = (px + 20) * S, (py + 30) * S
-            draw.ellipse([dcx - 8 * S, dcy - 8 * S, dcx + 8 * S, dcy + 8 * S], fill=_rgba(pcol, 48))
-            draw.ellipse([dcx - 4 * S, dcy - 4 * S, dcx + 4 * S, dcy + 4 * S], fill=(*pcol, 255))
+            _draw_card(img, px, py, pw, 56)
+            _draw_dot(img, px + 20, py + 28, GREEN if online else RED, radius=4)
 
             name = _clean(prov.get("label") or prov.get("id"), 28)
             process_only = prov.get("health_source") in {"docker", "process"} and not prov.get(
@@ -1367,25 +1226,20 @@ def render_providers_card(
                 else ("Online" if online else "Unreachable")
             )
             draw.text(
-                ((px + 36) * S, (py + 12) * S),
-                _fit_text(draw, name, _font(14, bold=True), (pw - 115) * S),
-                font=_font(14, bold=True),
-                fill=(*TEXT_PRIMARY, 255),
+                ((px + 34) * S, (py + 11) * S),
+                _fit_text(draw, name, _font(13, weight="medium"), (pw - 110) * S),
+                font=_font(13, weight="medium"),
+                fill=TEXT_PRIMARY,
             )
-            draw.text(
-                ((px + 36) * S, (py + 34) * S), sub, font=_font(11), fill=(*TEXT_SECONDARY, 255)
-            )
+            draw.text(((px + 34) * S, (py + 31) * S), sub, font=_font(11), fill=TEXT_MUTED)
             if latency is not None:
-                _draw_pill(
-                    img,
-                    px + pw - 12,
-                    py + 17,
-                    f"{latency:.0f} ms",
-                    CYAN,
-                    dot=False,
-                    font_size=11,
-                    mono=True,
-                    align_right=True,
+                lstr = f"{latency:.0f} ms"
+                lw, _ = _text_size(draw, lstr, _font(12, weight="medium", mono=True))
+                draw.text(
+                    ((px + pw - 16) * S - lw, (py + 21) * S),
+                    lstr,
+                    font=_font(12, weight="medium", mono=True),
+                    fill=TEXT_SECONDARY,
                 )
 
     return _encode(img)
@@ -1395,20 +1249,19 @@ def render_minecraft_card(servers: list[dict], selected: dict | None = None) -> 
     if selected:
         r = selected.get("resources") or {}
         running = bool(selected.get("running"))
-        accent = EMERALD if running else CRIMSON
-        W, H = 1100, 310
-        img = _make_canvas(W, H, accent=accent)
-        draw = ImageDraw.Draw(img, "RGBA")
+        W, H = 1100, 312
+        img = _make_canvas(W, H)
+        draw = ImageDraw.Draw(img)
         state = (
-            "UNKNOWN"
+            "Unknown"
             if selected.get("state") == "unknown"
-            else ("ONLINE" if running else "OFFLINE")
+            else ("Online" if running else "Offline")
         )
         _draw_header(
             img,
-            f"MINECRAFT  ›  {_clean(selected.get('panel'), 30)}",
             _clean(selected.get("name"), 50),
-            pills=[(state, accent, True)],
+            f"Minecraft  ·  {_clean(selected.get('panel'), 30)}",
+            badges=[(state, GREEN if running else RED)],
             width=W,
         )
         cpu = _finite(r.get("cpu_percent"))
@@ -1420,85 +1273,82 @@ def render_minecraft_card(servers: list[dict], selected: dict | None = None) -> 
             else None
         )
 
-        gap = 18
+        gap = 16
         cw = (W - 56 - gap * 2) // 3
-        y, ch = 92, 192
-        _draw_panel(img, 28, y, cw, ch, accent_top=CYAN)
+        y, ch = 98, 190
+        _draw_card(img, 28, y, cw, ch)
         draw.text(
-            (46 * S, (y + 14) * S), "CPU LOAD", font=_font(11, bold=True), fill=(*TEXT_MUTED, 255)
+            (46 * S, (y + 14) * S), "CPU", font=_font(13, weight="medium"), fill=TEXT_SECONDARY
         )
         _draw_arc_gauge(
             img,
             28 + cw // 2,
-            y + 112,
-            58,
-            11,
+            y + 106,
+            52,
+            8,
             min(100.0, cpu) if cpu is not None else None,
-            CYAN,
+            BLUE,
             center_text=f"{cpu:.1f}%" if cpu is not None else "N/A",
-            sub_text="server cpu",
+            sub_text="server",
         )
 
         x2 = 28 + cw + gap
-        _draw_panel(img, x2, y, cw, ch, accent_top=EMERALD)
+        _draw_card(img, x2, y, cw, ch)
         draw.text(
             ((x2 + 18) * S, (y + 14) * S),
-            "MEMORY",
-            font=_font(11, bold=True),
-            fill=(*TEXT_MUTED, 255),
+            "Memory",
+            font=_font(13, weight="medium"),
+            fill=TEXT_SECONDARY,
         )
         _draw_arc_gauge(
             img,
             x2 + cw // 2,
-            y + 106,
-            54,
-            11,
+            y + 102,
+            50,
+            8,
             mem_pct,
-            EMERALD,
+            GREEN if running else SLATE,
             center_text=_size(mem_used),
-            sub_text="memory",
+            sub_text="used",
             footer_text=f"limit {_size(mem_limit)}" if mem_limit else "allocated",
         )
 
         x3 = x2 + cw + gap
-        _draw_panel(img, x3, y, cw, ch, accent_top=INDIGO)
+        _draw_card(img, x3, y, cw, ch)
         draw.text(
             ((x3 + 18) * S, (y + 14) * S),
-            "DISK & NETWORK",
-            font=_font(11, bold=True),
-            fill=(*TEXT_MUTED, 255),
+            "Resources",
+            font=_font(13, weight="medium"),
+            fill=TEXT_SECONDARY,
         )
         draw.text(
-            ((x3 + 18) * S, (y + 44) * S),
-            f"PIDs  {r.get('pids', 'N/A')}",
-            font=_font(16, bold=True, mono=True),
-            fill=(*TEXT_PRIMARY, 255),
+            ((x3 + 18) * S, (y + 46) * S),
+            f"PIDs   {r.get('pids', 'N/A')}",
+            font=_font(14, weight="medium", mono=True),
+            fill=TEXT_PRIMARY,
         )
         draw.text(
             ((x3 + 18) * S, (y + 74) * S),
-            f"Disk  {_size(r.get('disk_used'))}",
-            font=_font(14, mono=True),
-            fill=(*TEXT_SECONDARY, 255),
+            f"Disk   {_size(r.get('disk_used'))}",
+            font=_font(13, mono=True),
+            fill=TEXT_SECONDARY,
         )
-        _draw_pill(
-            img,
-            x3 + 18,
-            y + 114,
-            f"RX  {_size(r.get('network_rx'))}",
-            EMERALD,
-            dot=False,
-            font_size=12,
-            mono=True,
+        draw.line(
+            [((x3 + 18) * S, (y + 108) * S), ((x3 + cw - 18) * S, (y + 108) * S)],
+            fill=BORDER_SUB,
+            width=S,
         )
-        _draw_pill(
-            img,
-            x3 + 18,
-            y + 148,
-            f"TX  {_size(r.get('network_tx'))}",
-            INDIGO,
-            dot=False,
-            font_size=12,
-            mono=True,
+        draw.text(
+            ((x3 + 18) * S, (y + 122) * S),
+            f"RX     {_size(r.get('network_rx'))}",
+            font=_font(12, mono=True),
+            fill=TEXT_SECONDARY,
+        )
+        draw.text(
+            ((x3 + 18) * S, (y + 148) * S),
+            f"TX     {_size(r.get('network_tx'))}",
+            font=_font(12, mono=True),
+            fill=TEXT_SECONDARY,
         )
         return _encode(img)
 
@@ -1513,11 +1363,10 @@ def render_minecraft_card(servers: list[dict], selected: dict | None = None) -> 
         for s in servers
     ]
     return render_providers_card(
-        "HOMELAB CONTROL  ›  MINECRAFT",
-        "Minecraft Servers",
+        "Minecraft Server Panel",
+        "Minecraft",
         items,
-        pills=[(f"{online}/{len(servers)} ONLINE", EMERALD if online else SLATE, True)],
-        accent=EMERALD if online else INDIGO,
+        pills=[(f"{online}/{len(servers)} online", GREEN if online else SLATE, True)],
     )
 
 
@@ -1529,125 +1378,102 @@ def render_updates_card(
     pending = (host or {}).get("pending_count") if host and host.get("available") else None
     has_any = bool(bot.get("update_available") or apps or (pending or 0) > 0)
 
-    W, H = 1100, 276
-    img = _make_canvas(W, H, accent=EMERALD if has_any else INDIGO)
-    draw = ImageDraw.Draw(img, "RGBA")
+    W, H = 1100, 268
+    img = _make_canvas(W, H)
+    draw = ImageDraw.Draw(img)
     _draw_header(
         img,
-        "HOMELAB CONTROL  ›  UPDATES",
-        "Software & Release Center",
-        pills=[
-            ("UPDATES AVAILABLE" if has_any else "ALL CURRENT", EMERALD if has_any else SLATE, True)
-        ],
+        "Updates",
+        "Bot releases, host packages and Runtipi apps",
+        badges=[("Updates available" if has_any else "Up to date", GREEN if has_any else SLATE)],
         width=W,
     )
 
-    gap = 18
+    gap = 16
     cw = (W - 56 - gap * 2) // 3
-    y, ch = 92, 160
+    y, ch = 98, 146
 
     # Tile 1: Bot Release
     x1 = 28
-    b_col = EMERALD if bot.get("update_available") else SLATE
-    _draw_panel(img, x1, y, cw, ch, accent_top=b_col)
+    _draw_card(img, x1, y, cw, ch)
     draw.text(
         ((x1 + 18) * S, (y + 14) * S),
-        bot_name.upper()[:28],
-        font=_font(11, bold=True),
-        fill=(*TEXT_MUTED, 255),
+        bot_name[:28],
+        font=_font(12, weight="medium"),
+        fill=TEXT_MUTED,
     )
     if bot.get("update_available"):
         ver_str = f"{_clean(bot.get('current'), 14)} → {_clean(bot.get('latest'), 14)}"
         sub = f"{_size(bot.get('asset_size'))} · {'Verified' if bot.get('asset_verified') else 'Unverified'}"
-        badge = "READY" if bot.get("update_supported") else "BRIDGE HELD"
-        badge_col = EMERALD if bot.get("update_supported") else AMBER
+        badge = "Ready to install" if bot.get("update_supported") else "Bridge required"
+        bdot = GREEN if bot.get("update_supported") else AMBER
+    elif bot.get("available") is False:
+        ver_str = f"v{_clean(bot.get('current'), 16)}"
+        sub = "GitHub check failed"
+        badge = "Check unavailable"
+        bdot = AMBER
     elif bot.get("configured"):
         ver_str = f"v{_clean(bot.get('current'), 16)}"
         sub = f"{str(bot.get('channel') or 'stable').title()} channel"
-        badge = "UP TO DATE"
-        badge_col = SLATE
+        badge = "Up to date"
+        bdot = SLATE
     else:
         ver_str = "Not configured"
         sub = "Set repository"
-        badge = "UNSET"
-        badge_col = SLATE
+        badge = "Unset"
+        bdot = SLATE
     draw.text(
-        ((x1 + 18) * S, (y + 44) * S),
-        _fit_text(draw, ver_str, _font(22, bold=True, mono=True), (cw - 36) * S),
-        font=_font(22, bold=True, mono=True),
-        fill=(*TEXT_PRIMARY, 255),
+        ((x1 + 18) * S, (y + 42) * S),
+        _fit_text(draw, ver_str, _font(22, weight="semibold"), (cw - 36) * S),
+        font=_font(22, weight="semibold"),
+        fill=TEXT_PRIMARY,
     )
     draw.text(
-        ((x1 + 18) * S, (y + 80) * S),
+        ((x1 + 18) * S, (y + 76) * S),
         _fit_text(draw, sub, _font(12), (cw - 36) * S),
         font=_font(12),
-        fill=(*TEXT_SECONDARY, 255),
+        fill=TEXT_MUTED,
     )
-    _draw_pill(img, x1 + 18, y + 114, badge, badge_col, dot=True, font_size=11)
+    _draw_badge(img, x1 + 18, y + 104, badge, dot_color=bdot, font_size=11)
 
     # Tile 2: Host OS
     x2 = x1 + cw + gap
-    h_col = (
-        CRIMSON if (host or {}).get("reboot_required") else AMBER if (pending or 0) > 0 else EMERALD
-    )
-    _draw_panel(img, x2, y, cw, ch, accent_top=h_col)
+    _draw_card(img, x2, y, cw, ch)
     draw.text(
-        ((x2 + 18) * S, (y + 14) * S),
-        "HOST OPERATING SYSTEM",
-        font=_font(11, bold=True),
-        fill=(*TEXT_MUTED, 255),
+        ((x2 + 18) * S, (y + 14) * S), "Host OS", font=_font(12, weight="medium"), fill=TEXT_MUTED
     )
     p_str = str(pending) if pending is not None else "N/A"
+    f_num = _font(30, weight="semibold")
+    draw.text(((x2 + 18) * S, (y + 38) * S), p_str, font=f_num, fill=TEXT_PRIMARY)
+    pw_px, _ = _text_size(draw, p_str, f_num)
+    draw.text(((x2 + 26) * S + pw_px, (y + 50) * S), "pending", font=_font(14), fill=TEXT_MUTED)
     draw.text(
-        ((x2 + 18) * S, (y + 40) * S),
-        p_str,
-        font=_font(34, bold=True, mono=True),
-        fill=(*TEXT_PRIMARY, 255),
-    )
-    pw_px, _ = _text_size(draw, p_str, _font(34, bold=True, mono=True))
-    draw.text(
-        ((x2 + 26) * S + pw_px, (y + 54) * S),
-        "pending",
-        font=_font(14),
-        fill=(*TEXT_SECONDARY, 255),
-    )
-    draw.text(
-        ((x2 + 18) * S, (y + 86) * S),
+        ((x2 + 18) * S, (y + 78) * S),
         _fit_text(draw, _os_name(host or {}), _font(12), (cw - 36) * S),
         font=_font(12),
-        fill=(*TEXT_SECONDARY, 255),
+        fill=TEXT_MUTED,
     )
     h_badge = (
-        "REBOOT REQUIRED"
+        "Reboot required"
         if (host or {}).get("reboot_required")
-        else str((host or {}).get("phase") or "idle").replace("_", " ").upper()
+        else str((host or {}).get("phase") or "idle").replace("_", " ").title()
     )
-    _draw_pill(img, x2 + 18, y + 114, h_badge, h_col, dot=True, font_size=11)
+    h_dot = RED if (host or {}).get("reboot_required") else AMBER if (pending or 0) > 0 else GREEN
+    _draw_badge(img, x2 + 18, y + 104, h_badge, dot_color=h_dot, font_size=11)
 
     # Tile 3: Runtipi Apps
     x3 = x2 + cw + gap
-    a_col = CYAN if apps else SLATE
-    _draw_panel(img, x3, y, cw, ch, accent_top=a_col)
+    _draw_card(img, x3, y, cw, ch)
     draw.text(
         ((x3 + 18) * S, (y + 14) * S),
-        "RUNTIPI APPS",
-        font=_font(11, bold=True),
-        fill=(*TEXT_MUTED, 255),
+        "Runtipi Apps",
+        font=_font(12, weight="medium"),
+        fill=TEXT_MUTED,
     )
     a_str = str(len(apps)) if snapshot.get("available") else "—"
-    draw.text(
-        ((x3 + 18) * S, (y + 40) * S),
-        a_str,
-        font=_font(34, bold=True, mono=True),
-        fill=(*TEXT_PRIMARY, 255),
-    )
-    aw_px, _ = _text_size(draw, a_str, _font(34, bold=True, mono=True))
-    draw.text(
-        ((x3 + 26) * S + aw_px, (y + 54) * S),
-        "available",
-        font=_font(14),
-        fill=(*TEXT_SECONDARY, 255),
-    )
+    draw.text(((x3 + 18) * S, (y + 38) * S), a_str, font=f_num, fill=TEXT_PRIMARY)
+    aw_px, _ = _text_size(draw, a_str, f_num)
+    draw.text(((x3 + 26) * S + aw_px, (y + 50) * S), "available", font=_font(14), fill=TEXT_MUTED)
     a_sub = (
         ", ".join(_clean(a.get("label"), 18) for a in apps[:2])
         if apps
@@ -1656,18 +1482,17 @@ def render_updates_card(
         )
     )
     draw.text(
-        ((x3 + 18) * S, (y + 86) * S),
+        ((x3 + 18) * S, (y + 78) * S),
         _fit_text(draw, a_sub, _font(12), (cw - 36) * S),
         font=_font(12),
-        fill=(*TEXT_SECONDARY, 255),
+        fill=TEXT_MUTED,
     )
-    _draw_pill(
+    _draw_badge(
         img,
         x3 + 18,
-        y + 114,
-        "UPDATES READY" if apps else ("CURRENT" if snapshot.get("available") else "OFFLINE"),
-        a_col,
-        dot=True,
+        y + 104,
+        "Updates ready" if apps else ("Current" if snapshot.get("available") else "Unavailable"),
+        dot_color=BLUE if apps else SLATE,
         font_size=11,
     )
 
@@ -1675,49 +1500,47 @@ def render_updates_card(
 
 
 def render_ping_card(gateway_ms: str, controller_ms: float, timing: dict | None = None) -> bytes:
-    W, H = 1100, 236
-    img = _make_canvas(W, H, accent=EMERALD)
-    draw = ImageDraw.Draw(img, "RGBA")
+    W, H = 1100, 224
+    img = _make_canvas(W, H)
+    draw = ImageDraw.Draw(img)
     _draw_header(
         img,
-        "HOMELAB CONTROL  ›  DIAGNOSTICS",
-        "Response Latency",
-        pills=[("ONLINE", EMERALD, True)],
+        "Response Time",
+        "Discord gateway and local controller latency",
+        badges=[("Online", GREEN)],
         width=W,
     )
 
     gw_probe = ((timing or {}).get("gateway") or {}).get("latency_ms")
     tiles = [
-        ("DISCORD GATEWAY", gateway_ms, INDIGO, 22),
+        ("Discord Gateway", gateway_ms, ZINC, 22),
         (
-            "CONTROLLER ROUND TRIP",
+            "Controller Round Trip",
             f"{controller_ms:.0f} ms",
-            EMERALD if controller_ms < 250 else AMBER,
+            GREEN if controller_ms < 250 else AMBER,
             min(100, controller_ms / 5),
         ),
         (
-            "INTERNAL GATEWAY",
+            "Internal Gateway",
             f"{gw_probe} ms" if gw_probe is not None else "N/A",
-            CYAN,
+            BLUE,
             min(100, (_finite(gw_probe) or 0) * 2),
         ),
     ]
-    gap = 18
+    gap = 16
     cw = (W - 56 - gap * 2) // 3
-    y = 92
+    y = 98
     for idx, (lbl, val, col, bar_pct) in enumerate(tiles):
         tx = 28 + idx * (cw + gap)
-        _draw_panel(img, tx, y, cw, 118, radius=14, accent_top=col)
+        _draw_card(img, tx, y, cw, 102)
         draw.text(
-            ((tx + 18) * S, (y + 16) * S), lbl, font=_font(11, bold=True), fill=(*TEXT_MUTED, 255)
+            ((tx + 18) * S, (y + 14) * S), lbl, font=_font(12, weight="medium"), fill=TEXT_MUTED
         )
         draw.text(
-            ((tx + 18) * S, (y + 44) * S),
+            ((tx + 18) * S, (y + 38) * S),
             val,
-            font=_font(30, bold=True, mono=True),
-            fill=(*TEXT_PRIMARY, 255),
+            font=_font(26, weight="semibold", mono=True),
+            fill=TEXT_PRIMARY,
         )
-        _draw_progress_bar(
-            img, tx + 18, y + 92, cw - 36, 8, max(8, bar_pct), col, CYAN if col == INDIGO else col
-        )
+        _draw_bar(img, tx + 18, y + 80, cw - 36, 6, max(8, bar_pct), col)
     return _encode(img)

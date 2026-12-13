@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2
+
+1. Refine all graphical dashboard cards with a clean flat architectural dark design (Inter 4.1 variable typography + JetBrains Mono telemetry, zero gradients, zero neon glows, zero top-edge accent bars, hairline-divided Activity Monitor and SMART drive tables).
+2. Fix GitHub OTA rate-limiting (`HTTP 403`) permanently: deduplicate latest-release and rollback lookups into one request, use `If-None-Match` ETag conditional requests (304 Not Modified costs zero rate-limit quota), persist the verified release cache across restarts with graceful rate-limit fallback, fix channel-keyed release caching, and stop restart recovery polling from hammering GitHub every 4 seconds.
+
 ## 0.6.1
 
 1. Add a Retina supersampled graphical dashboard renderer (`homelab_bot/graphics.py` with Pillow, Inter, and JetBrains Mono) embedded directly inside Components V2 `MediaGallery` cards across Home, Status, Health, Report, Services, Controls, Task Manager, Storage, Media, Network, Minecraft, Updates, and Ping.
