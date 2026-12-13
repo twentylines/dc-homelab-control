@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import aiohttp
 from aiohttp import web
-from test_bot import OWNER, ROOT, FixtureCase, config, interaction
+from test_bot import OWNER, ROOT, FakeAgent, FixtureCase, config, interaction
 
 from homelab_bot import __version__
 from homelab_bot.main import HomelabBot
@@ -234,3 +234,90 @@ class Runtime(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(mc.request.call_args.args[1], "/api/client/servers/srv1/power")
             await mc.action("srv1", "backup", interaction().user)
             self.assertEqual(mc.request.call_args.args[1], "/api/client/servers/srv1/backups")
+
+
+class WebAppTests(unittest.IsolatedAsyncioTestCase):
+    async def test_web_app_serves_spa_and_api_endpoints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bot = HomelabBot(config(Path(tmp), HEALTH_PORT="30211"))
+            bot.tree.sync = AsyncMock(return_value=[])
+            try:
+                await bot.setup_hook()
+                fake_agent = FakeAgent()
+                bot.controller.agent = fake_agent
+                bot.controller.wake.send = AsyncMock()
+                async with aiohttp.ClientSession() as session:
+                    async with session.get("http://127.0.0.1:30211/") as resp:
+                        self.assertEqual(resp.status, 200)
+                        self.assertIn("frame-ancestors", resp.headers["Content-Security-Policy"])
+                        body = await resp.text()
+                        self.assertIn("Homelab Control", body)
+                        self.assertIn("/api/overview", body)
+                    async with session.get("http://127.0.0.1:30211/api/me") as resp:
+                        self.assertEqual(resp.status, 200)
+                        payload = await resp.json()
+                        self.assertTrue(payload["ok"])
+                        self.assertEqual(payload["data"]["version"], __version__)
+                        self.assertTrue(payload["data"]["authenticated"])
+                    for path in (
+                        "/api/overview",
+                        "/api/services",
+                        "/api/tasks",
+                        "/api/storage",
+                        "/api/media",
+                        "/api/network",
+                        "/api/updates",
+                        "/api/wake",
+                        "/api/settings",
+                        "/api/audit",
+                    ):
+                        with self.subTest(path=path):
+                            async with session.get(f"http://127.0.0.1:30211{path}") as resp:
+                                self.assertEqual(resp.status, 200)
+                                data = await resp.json()
+                                self.assertTrue(data["ok"])
+                    async with session.post(
+                        "http://127.0.0.1:30211/api/services/test-service/restart"
+                    ) as resp:
+                        self.assertEqual(resp.status, 200)
+                        fake_agent.action.assert_awaited_once()
+                    async with session.post(
+                        "http://127.0.0.1:30211/api/wake",
+                        json={"mac": "02:00:00:00:00:09", "label": "Desk", "save": True},
+                    ) as resp:
+                        self.assertEqual(resp.status, 200)
+                        bot.controller.wake.send.assert_awaited_once()
+            finally:
+                await bot.close()
+
+    async def test_web_app_token_and_read_only_enforcement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bot = HomelabBot(
+                config(
+                    Path(tmp),
+                    HEALTH_PORT="30212",
+                    DASHBOARD_TOKEN="secret-dashboard-token",
+                    DASHBOARD_READ_ONLY="true",
+                )
+            )
+            bot.tree.sync = AsyncMock(return_value=[])
+            try:
+                await bot.setup_hook()
+                fake_agent = FakeAgent()
+                bot.controller.agent = fake_agent
+                async with aiohttp.ClientSession() as session:
+                    async with session.get("http://127.0.0.1:30212/api/overview") as resp:
+                        self.assertEqual(resp.status, 401)
+                    headers = {"Authorization": "Bearer secret-dashboard-token"}
+                    async with session.get(
+                        "http://127.0.0.1:30212/api/overview", headers=headers
+                    ) as resp:
+                        self.assertEqual(resp.status, 200)
+                    async with session.post(
+                        "http://127.0.0.1:30212/api/services/test-service/restart",
+                        headers=headers,
+                    ) as resp:
+                        self.assertEqual(resp.status, 403)
+                        fake_agent.action.assert_not_awaited()
+            finally:
+                await bot.close()

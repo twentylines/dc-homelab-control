@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+1. Add a real, fully interactive flat-dark Web App & Discord Activity SPA (`homelab_bot/webapp.py` + `homelab_bot/web/index.html`) served from the bot's HTTP server with Inter + JetBrains Mono typography, clickable SVG CPU/Memory gauges, container controls & inline toggles, slide-over logs drawer, live 3s sortable Task Manager, SMART drive & mount storage views, Media, Network, Minecraft, Updates/OTA, Wake-on-LAN, Audit Log, and Settings.
+2. Redesign the Discord bot UI to pure, crisp text-native Components V2 (`LayoutView`, `Container`, `Section`, `ActionRow`, `Select`, `Modal`) with full-size native Discord ANSI telemetry blocks (```` ```ansi ````) and an optional **Open Web Dashboard** link button (`DASHBOARD_URL`), removing all tiny rendered PNG image attachments and Pillow dependencies.
+3. Add optional Web Dashboard authentication (`DASHBOARD_TOKEN`), read-only mode (`DASHBOARD_READ_ONLY`), Discord Activity OAuth2 (`DISCORD_CLIENT_SECRET`), and optional `GITHUB_TOKEN` support in compose definitions.
+
 ## 0.6.2
 
 1. Refine all graphical dashboard cards with a clean flat architectural dark design (Inter 4.1 variable typography + JetBrains Mono telemetry, zero gradients, zero neon glows, zero top-edge accent bars, hairline-divided Activity Monitor and SMART drive tables).

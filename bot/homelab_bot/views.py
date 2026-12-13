@@ -9,7 +9,6 @@ from .ui import (
     ActionBar,
     Control,
     Divider,
-    MediaBlock,
     Screen,
     SectionRow,
     TextBlock,
@@ -34,6 +33,13 @@ class AppView(discord.ui.LayoutView):
 
         def make_widget(control: Control):
             nonlocal index
+            if control.url:
+                return discord.ui.Button(
+                    label=control.label[:80],
+                    style=discord.ButtonStyle.link,
+                    url=control.url,
+                    disabled=control.disabled,
+                )
             cid = control.custom_id or f"hc:{self.nonce}:{index}"
             index += 1
             if control.options:
@@ -80,15 +86,6 @@ class AppView(discord.ui.LayoutView):
             for block in card.blocks:
                 if isinstance(block, TextBlock):
                     container.add_item(discord.ui.TextDisplay(block.content))
-                elif isinstance(block, MediaBlock):
-                    container.add_item(
-                        discord.ui.MediaGallery(
-                            discord.MediaGalleryItem(
-                                f"attachment://{block.filename}",
-                                description=block.description or None,
-                            )
-                        )
-                    )
                 elif isinstance(block, Divider):
                     container.add_item(
                         discord.ui.Separator(visible=block.visible, spacing=block.spacing)
@@ -125,7 +122,6 @@ class AppView(discord.ui.LayoutView):
         self.controller.active_views.discard(self.nonce)
 
 
-# Legacy name alias for clean imports across tests and extensions.
 PanelView = AppView
 
 
@@ -166,7 +162,7 @@ class Confirmation(AppView):
                         page="updates",
                     )
                     await interaction.response.edit_message(
-                        content=None, embeds=[], view=AppView(controller, cancelled)
+                        content=None, embeds=[], attachments=[], view=AppView(controller, cancelled)
                     )
                 else:
                     await controller.execute(interaction, self.action)

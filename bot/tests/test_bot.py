@@ -282,33 +282,32 @@ class BotTests(FixtureCase):
         self.assertEqual(
             [control.value for control in screen.controls],
             [
+                "panel",
                 "services",
                 "tasks",
                 "storage",
                 "media",
                 "minecraft",
-                "settings",
-                "panel",
                 "status",
                 "network",
                 "updates",
                 "wake",
+                "settings",
             ],
         )
-        # Home includes a live rendered PNG MediaGallery hero card
+        # Home is strictly native text + ANSI Components V2 (zero PNG MediaGallery images)
         galleries = [
             item for item in view.walk_children() if isinstance(item, discord.ui.MediaGallery)
         ]
-        self.assertEqual(len(galleries), 1)
-        attachments = screen.attachments()
-        self.assertEqual(len(attachments), 1)
-        self.assertTrue(attachments[0].fp.read(8).startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(len(galleries), 0)
+        self.assertEqual(screen.attachments(), [])
+        self.assertIn("```ansi", screen.plain_text())
         # All interactive controls on Home are native Buttons embedded inside Sections and dock ActionRow
         self.assertTrue(
             all(isinstance(widget, discord.ui.Button) for widget, _ in view.interactive_items)
         )
         sections = [item for item in view.walk_children() if isinstance(item, discord.ui.Section)]
-        self.assertEqual(len(sections), 6)  # 6 interactive module cards
+        self.assertEqual(len(sections), 6)  # header + 5 interactive module cards
         for widget, definition in view.interactive_items:
             with self.subTest(section=definition.value):
                 request = interaction()
@@ -321,6 +320,19 @@ class BotTests(FixtureCase):
         self.agent.post.assert_not_awaited()
         self.agent.action.assert_not_awaited()
         self.mc.action.assert_not_awaited()
+
+    async def test_home_includes_dashboard_link_button_when_configured(self):
+        self.cfg.values["DASHBOARD_URL"] = "http://192.168.0.10:3080"
+        screen = await self.controller.payload("panel", interaction())
+        view = self.assert_panel(screen)
+        links = [
+            item
+            for item in view.walk_children()
+            if isinstance(item, discord.ui.Button) and item.style == discord.ButtonStyle.link
+        ]
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0].url, "http://192.168.0.10:3080")
+        self.assertIsNone(links[0].custom_id)
 
     async def test_home_hides_unavailable_sections_and_guest_settings(self):
         self.agent.values["media"] = []

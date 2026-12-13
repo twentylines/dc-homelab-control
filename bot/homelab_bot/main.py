@@ -16,6 +16,7 @@ from .minecraft import Minecraft
 from .scheduler import Scheduler
 from .state import Settings
 from .ui import Control, Renderer, clean
+from .webapp import WebApp
 
 DESCRIPTIONS = {
     "panel": "Open the Homelab Control app",
@@ -159,6 +160,7 @@ class HomelabBot(discord.Client):
             )
 
         app.router.add_get("/healthz", health)
+        WebApp(self).mount(app)
         self.runner = web.AppRunner(app, access_log=None)
         await self.runner.setup()
         await web.TCPSite(

@@ -1,37 +1,25 @@
-# Discord App UI (Components V2)
+# Homelab Control UI Architecture
 
-Homelab Control renders as a native in-chat Discord application built on Discord's
-**Components V2** layout system (`LayoutView`, `Container`, `Section`, `TextDisplay`,
-`Separator`, `ActionRow`, `Button`, `Select`, and `Modal`). Visual direction takes
-cues from Linear, Beszel, and Homepage: clean card chrome, restrained semantic accents,
-crisp typographic hierarchy, segmented gauges, and inline clickable actions directly
-inside the UI cards instead of detached buttons below legacy embeds.
+Homelab Control provides two synchronized, first-class interfaces backed by the same controller and host agent:
 
-## Principles
+1. **Interactive Web App & Discord Activity** (`bot/homelab_bot/webapp.py`, `bot/homelab_bot/web/index.html`) — a real clickable dark web application served directly from the bot's HTTP server (port `3000`).
+2. **Native Discord Components V2 Interface** (`bot/homelab_bot/ui.py`, `bot/homelab_bot/views.py`) — pure text-native, high-contrast Discord app cards with inline clickable buttons, selects, and modals. Zero rendered PNG images are ever posted in Discord chat.
 
-- **Native app surfaces**: Every screen is a `Container` with a semantic left accent
-  (`#5E6AD2` indigo, `#23A55A` emerald, `#F0B232` amber, `#DA373C` crimson,
-  `#00A8FC` live cyan, `#4E5058` muted slate) that automatically respects Discord's
-  light/dark themes, font scaling, mobile reflow, and keyboard navigation.
-- **Inline interaction inside cards**: List rows (Home modules, Services, Container
-  Controls toggles, Task Manager rows, Minecraft servers, Updates, Rollback options,
-  Wake-on-LAN favourites, Settings hub, and Recovery actions) use `Section` rows with
-  an inline clickable button accessory directly beside each item's live status.
-- **App header & breadcrumb chrome**: Every screen opens with a `Section` header
-  featuring a subtle `-#` uppercase breadcrumb, bold `##` heading, live status pill,
-  and a top-right primary action (`↻ Refresh`, `● Live 1m`, or `Custom wake`).
-- **Clear scannability**: Ten-segment monospace usage gauges (`▰`/`▱`), compact
-  semantic status dots (`🟢`/`🟡`/`🔴`/`⚪`/`🔒`), hairline `Separator` dividers,
-  and native Discord relative timestamps (`<t:...:R>`) keep telemetry dense yet calm.
-- **Strict Discord budget enforcement**: `Screen.fit()` guarantees every rendered
-  view stays within Discord's 40-component and 4,000-character Components V2 limits,
-  with 6-item inline pagination and quick-jump selectors for large lists.
-- **Zero-flicker refresh**: In-flight refreshes retain the complete previous `Screen`
-  and update only the subtle footer caption (`-# ◓ Refreshing …`).
-- **Webhook compatibility**: External channel webhooks (Sunday weekly health report
-  and host-back-online notice) remain polished classic embeds so arbitrary user-created
-  channel webhooks work without requiring application-owned webhook flags.
+## Design System
 
-Offline tests verify Components V2 structure, wire serialization, 40-component and
-4,000-character limits, access control, inline callbacks, and workflow state transitions;
-Discord owns final client pixel rendering and mobile reflow.
+Visual direction is inspired by Linear, Vercel, and Raycast:
+
+- **Flat dark architectural surfaces**: Deep charcoal layers (`#0f1013` canvas, `#17181d` surface, `#1e2027` elevated) with crisp uniform `1px` borders (`#262831`). No gradients, no neon glows, no top accent stripes above cards.
+- **Typography**: `Inter` for interface hierarchy and `JetBrains Mono` (`tabular-nums`) for all telemetry, percentages, latencies, and logs.
+- **Restrained semantic color**: Muted emerald (`#22c55e`) for healthy, amber (`#eab308`) for warning, crimson (`#ef4444`) for error/unhealthy, and single-tone blue (`#3b82f6`) for primary actions.
+
+## Discord Components V2 Principles
+
+- **Crisp native telemetry**: Live CPU, memory, container, storage, and task meters render in native Discord `` ```ansi `` blocks at full readable font size, never compressed image attachments.
+- **Inline interaction inside cards**: Every list screen (Home modules, Services, Container Controls toggles, Task Manager, Minecraft servers, Updates, Rollback options, Wake-on-LAN favourites, Settings hub, and Recovery) pairs live rows with inline clickable `Section` buttons.
+- **One-click Web App handoff**: When `DASHBOARD_URL` is configured, Home includes a native link button (`Open Web Dashboard`) opening the full interactive SPA directly.
+- **Strict Discord budget enforcement**: `Screen.fit()` guarantees every view stays within Discord's 40-component and 4,000-character Components V2 limits, with 6-item inline pagination and quick-jump selectors.
+- **Zero-flicker refresh**: In-flight refreshes retain the previous `Screen` and update only the subtle footer caption (`-# ◓ Refreshing …`).
+- **Webhook compatibility**: External channel webhooks (Sunday weekly health report) remain classic embeds so arbitrary user-created webhooks work reliably.
+
+Offline tests verify Components V2 structure, wire serialization, 40-component and 4,000-character limits, access control, inline callbacks, workflow state transitions, and Web App HTTP API + authentication behavior.
